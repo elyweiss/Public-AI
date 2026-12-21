@@ -2,11 +2,13 @@
 """Voix off clonée avec Qwen3-TTS, une piste par scène, puis complet.wav.
 
 Entrées : le script extrait par prepare.py et l'extrait de référence
-(medias/ma-voix.wav récupéré depuis MEGA). La langue vient UNIQUEMENT du
+(chemin qwen.extrait du brief, récupéré depuis MEGA). La langue vient UNIQUEMENT du
 champ "langue" du fichier de contenu.
 
 Sorties, dans --sortie (qui est ensuite déposé sur MEGA tel quel) :
   01.wav, 02.wav ...   une piste par scène
+(Si qwen.debut_s est renseigné, seule la fin de l'extrait, à partir de cette
+seconde, sert au clonage ; la transcription doit correspondre à cette partie.)
   complet.wav          les scènes bout à bout, séparées par un court silence
   durees.json          début et durée de chaque scène, durée totale
   empreintes.json      empreinte de ce qui a produit chaque piste
@@ -151,6 +153,16 @@ def produire(script: dict, ref_audio: Path, sortie: Path, duree_min: float, sile
         raise ErreurVoix("extrait de référence introuvable ou vide")
 
     sortie.mkdir(parents=True, exist_ok=True)
+    # qwen.debut_s : ne garder que la fin de l'extrait, à partir de cette
+    # seconde. La transcription doit alors correspondre à la partie gardée.
+    debut = float(qwen.get("debut_s", 0) or 0)
+    if debut > 0:
+        coupe = sortie.parent / "reference-coupee.wav"
+        subprocess.run(["sox", "-V1", str(ref_audio), str(coupe), "trim", f"{debut:.3f}"], check=True)
+        if duree_wav(coupe) < 3.0:
+            raise ErreurVoix("qwen.debut_s laisse moins de 3 s d'extrait de référence")
+        ref_audio = coupe
+        print(f"Extrait de référence coupé à partir de {debut:.2f} s : {duree_wav(coupe):.2f} s gardées")
     ref_sha = sha256_fichier(ref_audio)
     anciennes = {}
     f_emp = sortie / "empreintes.json"
