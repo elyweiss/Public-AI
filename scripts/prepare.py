@@ -155,8 +155,14 @@ def valider_brief(brief: dict, serie: str, min_mots: int) -> None:
         raise ErreurContenu("qwen doit être un objet (modele, extrait, transcription)")
     for cle in ("modele", "extrait", "transcription"):
         exiger_chaine(q.get(cle), f"qwen.{cle}")
-    if not q["extrait"].startswith("medias/"):
-        raise ErreurContenu("qwen.extrait doit être un chemin MEGA sous medias/")
+    # Chemin depuis la racine du Cloud Drive MEGA, par exemple voix/ma-voix.wav.
+    ext = q["extrait"]
+    if ext.startswith("/") or ".." in ext.split("/") or not ext.lower().endswith((".wav", ".mp3", ".flac")):
+        raise ErreurContenu("qwen.extrait doit être un chemin relatif sur MEGA vers un fichier audio (ex. voix/ma-voix.wav)")
+    if "debut_s" in q:
+        d = q["debut_s"]
+        if isinstance(d, bool) or not isinstance(d, (int, float)) or d < 0:
+            raise ErreurContenu("qwen.debut_s doit être un nombre de secondes positif ou nul")
     videos = brief.get("videos")
     if not isinstance(videos, list) or not videos:
         raise ErreurContenu("videos doit être une liste non vide")
