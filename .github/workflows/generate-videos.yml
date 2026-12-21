@@ -1,0 +1,345 @@
+name: Produire les vidéos
+
+# Une vidéo par machine, toutes en même temps. Le contenu, les prompts et le
+# style sont lus dans le dépôt privé au lancement ; les médias viennent de MEGA.
+# Les journaux de ce dépôt public sont lisibles par tous : aucune étape
+# n'affiche de texte de scène.
+
+on:
+  workflow_dispatch:
+    inputs:
+      serie:
+        description: "Série : nom du fichier briefs/<serie>.json du dépôt privé"
+        required: true
+        type: string
+      ids:
+        description: "Ids des vidéos à produire, séparés par des virgules (vide = toutes)"
+        required: false
+        default: ""
+        type: string
+      volume_musique:
+        description: "Volume de la musique avant ducking, de 0 à 1"
+        required: false
+        default: "0.25"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  PYTHONUNBUFFERED: "1"
+  # Durée minimale d'une vidéo, en secondes.
+  DUREE_MIN: "60"
+  # Niveau sonore cible des réseaux sociaux.
+  LUFS_CIBLE: "-14"
+
+jobs:
+  liste:
+    name: Lire le fichier de contenu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      ids: ${{ steps.lister.outputs.ids }}
+      nombre: ${{ steps.lister.outputs.nombre }}
+      paralleles: ${{ steps.lister.outputs.paralleles }}
+    steps:
+      - name: Récupérer le dépôt public
+        uses: actions/checkout@v6
+
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+
+      - name: Installer Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Lister les vidéos à produire
+        id: lister
+        env:
+          SERIE: ${{ inputs.serie }}
+          IDS: ${{ inputs.ids }}
+        run: |
+          python scripts/prepare.py lister \
+            --depot-prive prive --serie "$SERIE" --ids "$IDS" --max-paralleles 8
+
+  video:
+    name: Vidéo ${{ matrix.id }}
+    needs: liste
+    if: needs.liste.outputs.nombre != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      # Une vidéo qui échoue n'arrête pas les autres.
+      fail-fast: false
+      # Autant de machines que de vidéos, plafonné par prepare.py (--max-paralleles).
+      max-parallel: ${{ fromJSON(needs.liste.outputs.paralleles) }}
+      matrix:
+        id: ${{ fromJSON(needs.liste.outputs.ids) }}
+    env:
+      SERIE: ${{ inputs.serie }}
+      VIDEO_ID: ${{ matrix.id }}
+      VOLUME_MUSIQUE: ${{ inputs.volume_musique }}
+      TRAVAIL: ${{ github.workspace }}/travail/${{ matrix.id }}
+      MEDIAS: ${{ github.workspace }}/travail/medias
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+    steps:
+      - name: Récupérer le dépôt public
+        uses: actions/checkout@v6
+
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+
+      - name: Vérifier le volume de la musique
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          v = os.environ["VOLUME_MUSIQUE"]
+          try:
+              ok = 0.0 <= float(v) <= 1.0
+          except ValueError:
+              ok = False
+          if not ok:
+              print("::error::volume_musique doit être un nombre entre 0 et 1")
+              sys.exit(2)
+          PY
+
+      - name: Installer Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Installer FFmpeg et sox
+        run: |
+          sudo apt-get update -qq
+          # sox (binaire et formats) est nécessaire à Qwen3-TTS.
+          sudo apt-get install -y -qq ffmpeg sox libsox-fmt-all
+          ffmpeg -hide_banner -version | head -n 1
+          sox --version
+
+      - name: Installer rclone depuis son site officiel
+        run: |
+          # Le paquet Ubuntu de rclone est compilé sans le support MEGA.
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          rclone version | head -n 1
+          rclone help backends | grep -qw mega || { echo "::error::rclone sans support MEGA"; exit 1; }
+
+      - name: Configurer l'accès MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          if [ -z "$MEGA_EMAIL" ] || [ -z "$MEGA_PASSWORD" ]; then
+            echo "::error::secrets MEGA_EMAIL et MEGA_PASSWORD requis"; exit 1
+          fi
+          masque=$(rclone obscure "$MEGA_PASSWORD")
+          # Le mot de passe obscurci dérive du secret : on le masque aussi.
+          echo "::add-mask::$masque"
+          {
+            echo "RCLONE_CONFIG_MEGA_TYPE=mega"
+            echo "RCLONE_CONFIG_MEGA_USER=$MEGA_EMAIL"
+            echo "RCLONE_CONFIG_MEGA_PASS=$masque"
+          } >> "$GITHUB_ENV"
+
+      - name: Extraire le script de la vidéo
+        id: script
+        run: |
+          python scripts/prepare.py extraire \
+            --depot-prive prive --serie "$SERIE" --id "$VIDEO_ID" \
+            --sortie "$TRAVAIL/script.json"
+
+      - name: Récupérer l'extrait de référence et la voix off déjà produite
+        env:
+          EXTRAIT: ${{ steps.script.outputs.extrait }}
+        run: |
+          mkdir -p "$TRAVAIL/voix"
+          rclone copyto "mega:$EXTRAIT" "$TRAVAIL/ma-voix.wav"
+          # Relancer ne refait que ce qui manque : on reprend les pistes existantes.
+          if rclone lsf "mega:medias/voix-off/$VIDEO_ID/" >/dev/null 2>&1; then
+            rclone copy "mega:medias/voix-off/$VIDEO_ID" "$TRAVAIL/voix"
+          fi
+          echo "Pistes déjà présentes : $(find "$TRAVAIL/voix" -name '[0-9][0-9].wav' | wc -l)"
+
+      - name: Installer Qwen3-TTS
+        run: |
+          python -m pip install --quiet --upgrade pip
+          # Roues PyTorch pour CPU : les machines GitHub n'ont pas de GPU.
+          python -m pip install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --quiet qwen-tts soundfile pillow
+
+      - name: Garder le modèle Qwen en cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.HF_HOME }}
+          key: qwen3-tts-${{ runner.os }}-${{ steps.script.outputs.modele }}
+
+      - name: Générer la voix off (Qwen3-TTS)
+        run: |
+          python scripts/generate_audio_qwen.py \
+            --script "$TRAVAIL/script.json" \
+            --reference "$TRAVAIL/ma-voix.wav" \
+            --sortie "$TRAVAIL/voix" \
+            --duree-min "$DUREE_MIN"
+
+      - name: Déposer la voix off sur MEGA avant le montage
+        run: |
+          rclone copy "$TRAVAIL/voix" "mega:medias/voix-off/$VIDEO_ID" --include "*.wav" --include "*.json"
+          echo "Voix off déposée : medias/voix-off/$VIDEO_ID/"
+
+      - name: Récupérer les images depuis MEGA
+        run: |
+          mkdir -p "$MEDIAS/$VIDEO_ID" "$MEDIAS/ressources"
+          # Une image absente n'arrête rien : attach_media.py posera le repli.
+          if rclone lsf "mega:medias/images/$VIDEO_ID/" >/dev/null 2>&1; then
+            rclone copy "mega:medias/images/$VIDEO_ID" "$MEDIAS/$VIDEO_ID" \
+              || echo "::warning::copie partielle des images de $VIDEO_ID"
+          else
+            echo "::warning::aucun dossier medias/images/$VIDEO_ID/ sur MEGA"
+          fi
+          if [ -s "$TRAVAIL/ressources.txt" ]; then
+            rclone copy "mega:medias/images/ressources" "$MEDIAS/ressources" \
+              --files-from "$TRAVAIL/ressources.txt" \
+              || echo "::warning::copie partielle des ressources"
+          fi
+          echo "Images récupérées : $(find "$MEDIAS/$VIDEO_ID" "$MEDIAS/ressources" -type f | wc -l)"
+
+      - name: Rattacher les médias aux beats
+        run: |
+          python scripts/attach_media.py \
+            --script "$TRAVAIL/script.json" \
+            --durees "$TRAVAIL/voix/durees.json" \
+            --medias "$MEDIAS" \
+            --public public \
+            --sortie "$TRAVAIL/props.json"
+
+      - name: Installer Remotion
+        run: npm ci --no-audit --no-fund
+
+      - name: Monter la vidéo (Remotion)
+        run: |
+          npx remotion render src/index.ts Video "$TRAVAIL/image.mp4" \
+            --props="$TRAVAIL/props.json" --muted --log=warn
+
+      - name: Mixer la musique sous la voix (FFmpeg)
+        run: |
+          set -euo pipefail
+          voix="$TRAVAIL/voix/complet.wav"
+          duree=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$voix")
+          fondu=$(python3 -c "import sys; d=float(sys.argv[1]); print(f'{max(0.0, d-2.5):.3f}')" "$duree")
+
+          # Une musique tirée au hasard parmi music1 ... music4.
+          musique=""
+          if rclone lsf "mega:music/" --files-only > "$TRAVAIL/musiques.txt" 2>/dev/null; then
+            choix=$(grep -iE '^music[0-9]+\.(mp3|wav|m4a|aac|ogg|flac)$' "$TRAVAIL/musiques.txt" | shuf -n 1 || true)
+            if [ -n "$choix" ]; then
+              rclone copyto "mega:music/$choix" "$TRAVAIL/$choix"
+              musique="$TRAVAIL/$choix"
+              echo "Musique : $choix"
+            fi
+          fi
+
+          if [ -n "$musique" ]; then
+            # La voix sert de clé au compresseur : la musique s'abaisse quand elle parle.
+            ffmpeg -v error -y -i "$voix" -stream_loop -1 -i "$musique" -filter_complex "\
+              [0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[voix][cle];\
+              [1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${VOLUME_MUSIQUE},\
+                   atrim=0:${duree},asetpts=PTS-STARTPTS,afade=t=out:st=${fondu}:d=2.5[mus];\
+              [mus][cle]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350:makeup=1[baissee];\
+              [voix][baissee]amix=inputs=2:duration=first:normalize=0[mix]" \
+              -map "[mix]" -t "$duree" -c:a pcm_s16le "$TRAVAIL/mix.wav"
+          else
+            echo "::warning::aucune musique music1..music4 dans music/ : voix seule"
+            ffmpeg -v error -y -i "$voix" -af "aresample=48000,aformat=channel_layouts=stereo" \
+              -c:a pcm_s16le "$TRAVAIL/mix.wav"
+          fi
+
+          # Volume calé à -14 LUFS : mesure, puis correction linéaire (deux passes).
+          ffmpeg -hide_banner -nostats -i "$TRAVAIL/mix.wav" \
+            -af "loudnorm=I=${LUFS_CIBLE}:TP=-1.5:LRA=11:print_format=json" -f null - 2> "$TRAVAIL/mesure.txt"
+          filtre=$(python3 - "$TRAVAIL/mesure.txt" "$LUFS_CIBLE" <<'PY'
+          import json, re, sys
+          texte = open(sys.argv[1], encoding="utf-8").read()
+          m = json.loads(re.findall(r"\{[^{}]*\}", texte)[-1])
+          print(f"loudnorm=I={sys.argv[2]}:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
+                f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}"
+                ":linear=true:print_format=summary")
+          PY
+          )
+          ffmpeg -v error -y -i "$TRAVAIL/image.mp4" -i "$TRAVAIL/mix.wav" \
+            -map 0:v:0 -map 1:a:0 -c:v copy -af "$filtre,aresample=48000" -c:a aac -b:a 192k \
+            -movflags +faststart "$TRAVAIL/final.mp4"
+
+      - name: Vérifier la durée, le format et le volume
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          t = os.environ["TRAVAIL"]
+          f = f"{t}/final.mp4"
+          info = json.loads(subprocess.run(
+              ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,r_frame_rate",
+               "-of", "json", f], check=True, capture_output=True, text=True).stdout)
+          video = next(s for s in info["streams"] if s["codec_type"] == "video")
+          duree = float(info["format"]["duration"])
+          mesure = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", f, "-af", "ebur128=peak=true",
+                                   "-f", "null", "-"], capture_output=True, text=True).stderr
+          lufs = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", mesure)[-1])
+          rapport = {"id": os.environ["VIDEO_ID"], "serie": os.environ["SERIE"], "duree_s": round(duree, 2),
+                     "largeur": video["width"], "hauteur": video["height"], "images_par_seconde": video["r_frame_rate"],
+                     "lufs_integre": lufs}
+          json.dump(rapport, open(f"{t}/rapport.json", "w"), indent=2)
+          print(json.dumps(rapport, indent=2))
+          erreurs = []
+          if (video["width"], video["height"]) != (1080, 1920):
+              erreurs.append("format différent de 1080x1920")
+          if video["r_frame_rate"] != "30/1":
+              erreurs.append("cadence différente de 30 images/seconde")
+          if duree < float(os.environ["DUREE_MIN"]):
+              erreurs.append(f"durée {duree:.1f} s inférieure au minimum")
+          if abs(lufs - float(os.environ["LUFS_CIBLE"])) > 1.0:
+              erreurs.append(f"volume {lufs} LUFS hors de la cible")
+          for e in erreurs:
+              print(f"::error::{e}")
+          sys.exit(1 if erreurs else 0)
+          PY
+
+      - name: Déposer la vidéo finie sur MEGA, horodatée
+        id: livraison
+        run: |
+          horodatage=$(date -u +%Y%m%d-%H%M%S)
+          cible="videos/$SERIE/${VIDEO_ID}_${horodatage}.mp4"
+          rclone copyto "$TRAVAIL/final.mp4" "mega:$cible"
+          rclone lsf "mega:$cible" >/dev/null
+          python3 - "$TRAVAIL/rapport.json" "$cible" <<'PY'
+          import json, sys
+          r = json.load(open(sys.argv[1])); r["mega"] = sys.argv[2]
+          json.dump(r, open(sys.argv[1], "w"), indent=2)
+          PY
+          echo "Vidéo déposée : $cible"
+
+      # Rapport chiffré seulement : les artifacts d'un dépôt public sont
+      # téléchargeables par tous, la vidéo elle-même reste sur MEGA.
+      - name: Joindre le rapport de la vidéo
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: rapport-${{ inputs.serie }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.TRAVAIL }}/rapport.json
+          if-no-files-found: ignore
+          retention-days: 14

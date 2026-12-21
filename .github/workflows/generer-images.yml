@@ -1,0 +1,120 @@
+name: Produire les images
+
+# Génère les fonds décrits dans prompts/<serie>.json (dépôt privé) avec
+# FLUX.1 schnell sur Cloudflare Workers AI et les dépose sur MEGA sous
+# medias/images/<id>/. Une image déjà présente n'est pas refaite.
+# Les photos de produits (medias/images/ressources/) ne sont jamais générées.
+
+on:
+  workflow_dispatch:
+    inputs:
+      serie:
+        description: "Série : nom du fichier prompts/<serie>.json du dépôt privé"
+        required: true
+        type: string
+      ids:
+        description: "Ids des vidéos, séparés par des virgules (vide = toutes)"
+        required: false
+        default: ""
+        type: string
+      ecraser:
+        description: "Régénérer aussi les images déjà présentes sur MEGA"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  images:
+    name: Images ${{ inputs.serie }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SERIE: ${{ inputs.serie }}
+      IDS: ${{ inputs.ids }}
+      ECRASER: ${{ inputs.ecraser }}
+      SORTIE: ${{ github.workspace }}/travail/images
+    steps:
+      - name: Récupérer le dépôt public
+        uses: actions/checkout@v6
+
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+
+      - name: Installer Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Vérifier les prompts avant tout appel
+        run: |
+          case "$SERIE" in
+            ""|*[!a-z0-9-]*) echo "::error::nom de série invalide (a-z, 0-9, '-')"; exit 2 ;;
+          esac
+          python scripts/generate_images.py --prompts "prive/prompts/$SERIE.json" \
+            --ids "$IDS" --sortie "$SORTIE" --verifier-seulement
+
+      - name: Installer rclone depuis son site officiel
+        run: |
+          # Le paquet Ubuntu de rclone est compilé sans le support MEGA.
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          rclone version | head -n 1
+          rclone help backends | grep -qw mega || { echo "::error::rclone sans support MEGA"; exit 1; }
+
+      - name: Configurer l'accès MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          if [ -z "$MEGA_EMAIL" ] || [ -z "$MEGA_PASSWORD" ]; then
+            echo "::error::secrets MEGA_EMAIL et MEGA_PASSWORD requis"; exit 1
+          fi
+          masque=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$masque"
+          {
+            echo "RCLONE_CONFIG_MEGA_TYPE=mega"
+            echo "RCLONE_CONFIG_MEGA_USER=$MEGA_EMAIL"
+            echo "RCLONE_CONFIG_MEGA_PASS=$masque"
+          } >> "$GITHUB_ENV"
+
+      - name: Lister les images déjà sur MEGA
+        run: |
+          mkdir -p travail
+          if ! rclone lsf -R --files-only "mega:medias/images/" > travail/existants.txt 2>/dev/null; then
+            : > travail/existants.txt
+          fi
+          echo "Images déjà présentes : $(wc -l < travail/existants.txt)"
+
+      - name: Générer les images (FLUX.1 schnell, Cloudflare Workers AI)
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          options=()
+          if [ "$ECRASER" = "true" ]; then options+=(--ecraser); fi
+          python scripts/generate_images.py --prompts "prive/prompts/$SERIE.json" \
+            --ids "$IDS" --existants travail/existants.txt --sortie "$SORTIE" "${options[@]}"
+
+      - name: Déposer les images sur MEGA
+        run: |
+          mkdir -p "$SORTIE"
+          if [ -z "$(find "$SORTIE" -type f -print -quit)" ]; then
+            echo "Aucune nouvelle image à déposer"; exit 0
+          fi
+          if [ "$ECRASER" = "true" ]; then
+            rclone copy "$SORTIE" "mega:medias/images"
+          else
+            rclone copy "$SORTIE" "mega:medias/images" --ignore-existing
+          fi
+          echo "Images déposées : $(find "$SORTIE" -type f | wc -l)"
