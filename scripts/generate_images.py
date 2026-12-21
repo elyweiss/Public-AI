@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import json
 import os
 import re
@@ -79,10 +78,11 @@ def detail_erreur(e: "urllib.error.HTTPError", prompt: str) -> str:
     return texte[:300]
 
 
-def appeler_flux(compte: str, jeton: str, modele: str, prompt: str, etapes: int, graine: int,
+def appeler_flux(compte: str, jeton: str, modele: str, prompt: str, etapes: int,
                  essais: int = 5) -> bytes:
     url = f"https://api.cloudflare.com/client/v4/accounts/{compte}/ai/run/{modele}"
-    corps = json.dumps({"prompt": prompt, "steps": etapes, "seed": graine}).encode("utf-8")
+    # Seuls "prompt" et "steps" sont acceptés : tout autre champ (seed...) est refusé (code 5006).
+    corps = json.dumps({"prompt": prompt, "steps": etapes}).encode("utf-8")
     attente = 5.0
     for essai in range(1, essais + 1):
         req = urllib.request.Request(url, data=corps, method="POST", headers={
@@ -218,10 +218,8 @@ def main() -> int:
         if f"{vid}/{nom}" in existants:
             sautees += 1
             continue
-        # Graine stable : relancer donne la même image tant que le prompt ne change pas.
-        graine = int(hashlib.sha256(f"{vid}/{nom}/{prompt}".encode()).hexdigest()[:7], 16)
         try:
-            image = appeler_flux(compte, jeton, modele, prompt, etapes, graine)
+            image = appeler_flux(compte, jeton, modele, prompt, etapes)
         except ErreurImage as e:
             print(f"::warning::{vid}/{nom} : {e}")
             echecs += 1
