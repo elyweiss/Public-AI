@@ -19,11 +19,45 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import shutil
 import sys
 from pathlib import Path
 
-CHAMPS_INTERNES = {"image_souhaitee", "poids"}
+CHAMPS_INTERNES = {"images_souhaitees", "poids", "ancre"}
+
+
+def jetons(texte: str) -> list[str]:
+    return [m for m in (re.sub(r"[^\w]", "", x.lower()) for x in texte.split()) if m]
+
+
+def ancrages(beats: list[dict], mots: list[dict], fps: int, debut: int, fin: int) -> tuple[dict, dict]:
+    """Débuts imposés par les ancres (beat -> image), et fins imposées des plans
+    sombres (beat -> image) : un plan sombre ne dure que le temps de son ancre."""
+    js = [re.sub(r"[^\w]", "", m["t"].lower()) for m in mots]
+    # Les mots vides (ponctuation seule) ne comptent pas dans la recherche.
+    idx = [i for i, j in enumerate(js) if j]
+    seq = [js[i] for i in idx]
+    debuts, fins, pos = {}, {}, 0
+    for ib, b in enumerate(beats):
+        if "ancre" not in b or ib == 0:
+            continue
+        a = jetons(b["ancre"])
+        trouve = -1
+        for k in range(pos, len(seq) - len(a) + 1):
+            if seq[k:k + len(a)] == a:
+                trouve = k
+                break
+        if trouve < 0:
+            continue
+        pos = trouve + 1
+        d = round(mots[idx[trouve]]["debut_s"] * fps) - 3
+        f = round(mots[idx[trouve + len(a) - 1]]["fin_s"] * fps) + 8
+        if debut < d < fin:
+            debuts[ib] = d
+            if b.get("ambiance") == "sombre" and d < f < fin:
+                fins[ib] = f
+    return debuts, fins
 
 
 def image_valide(p: Path) -> bool:
@@ -98,7 +132,25 @@ def construire(script: dict, durees: dict, medias: Path, public: Path) -> tuple[
             fin = total_images
         poids = [anim["densite"][b["type"]] * b.get("poids", 1.0) for b in sc["beats"]]
         minimum = math.ceil(anim["duree_min_beat_s"] * fps)
-        parts = repartir(fin - debut, poids, minimum)
+        # Bornes imposées par les ancres : le beat commence quand la voix dit son
+        # ancre. Entre deux bornes, les beats se partagent le temps selon leur poids.
+        d_imp, f_imp = ancrages(sc["beats"], voix.get("mots", []), fps, debut, fin)
+        bornes = {0: debut}
+        bornes.update(d_imp)
+        for ib, f in f_imp.items():
+            if ib + 1 < len(sc["beats"]) and ib + 1 not in bornes:
+                bornes[ib + 1] = f
+        cles = []
+        for k in sorted(bornes):
+            # Bornes strictement croissantes et laissant de la place au dernier beat.
+            if not cles or (bornes[cles[-1]] < bornes[k] < fin):
+                cles.append(k)
+        parts = [0] * len(sc["beats"])
+        for n, k in enumerate(cles):
+            k2 = cles[n + 1] if n + 1 < len(cles) else len(sc["beats"])
+            t2 = bornes[k2] if k2 < len(sc["beats"]) else fin
+            for j, d in zip(range(k, k2), repartir(max(0, t2 - bornes[k]), poids[k:k2], min(minimum, (t2 - bornes[k]) // max(1, k2 - k)))):
+                parts[j] = d
 
         curseur = debut
         for ib, (b, duree) in enumerate(zip(sc["beats"], parts)):
@@ -107,23 +159,32 @@ def construire(script: dict, durees: dict, medias: Path, public: Path) -> tuple[
             sortie["debut"] = curseur
             sortie["duree"] = duree
             sortie["fond"] = None
-            souhait = b.get("image_souhaitee")
-            source = resoudre_image(souhait, vid, medias)
-            if souhait is None:
+            sortie["fonds"] = []
+            souhaits = b.get("images_souhaitees", [])
+            if not souhaits:
                 stats["sans_image"] += 1
-            elif source is not None and image_valide(source):
-                nom = f"{sc['numero']}-{ib + 1:02d}{source.suffix.lower()}"
-                shutil.copyfile(source, dossier / nom)
-                sortie["fond"] = f"media/{vid}/{nom}"
-                stats["images_trouvees"] += 1
-            else:
-                stats["images_absentes"] += 1
-                print(f"::warning::{vid} : image absente ou illisible pour la scène {sc['numero']}, "
-                      f"beat {ib + 1} : fond graphique de repli")
+            for k, souhait in enumerate(souhaits):
+                source = resoudre_image(souhait, vid, medias)
+                if source is not None and image_valide(source):
+                    nom = f"{sc['numero']}-{ib + 1:02d}-{k + 1:02d}{source.suffix.lower()}"
+                    shutil.copyfile(source, dossier / nom)
+                    sortie["fonds"].append(f"media/{vid}/{nom}")
+                    stats["images_trouvees"] += 1
+                else:
+                    stats["images_absentes"] += 1
+                    print(f"::warning::{vid} : image {k + 1} absente ou illisible pour la scène {sc['numero']}, "
+                          f"beat {ib + 1} : ignorée (repli graphique si aucune)")
+            sortie["fond"] = sortie["fonds"][0] if sortie["fonds"] else None
             beats_sortie.append(sortie)
             curseur += duree
 
-    props = {"id": vid, "dureeImages": total_images, "style": style, "beats": beats_sortie}
+    # Mots de la voix off, minutés en images, pour les sous-titres.
+    mots = []
+    for sc in durees["scenes"]:
+        for m in sc.get("mots", []):
+            d = round(m["debut_s"] * fps)
+            mots.append({"t": m["t"], "debut": d, "fin": max(d + 1, round(m["fin_s"] * fps))})
+    props = {"id": vid, "dureeImages": total_images, "style": style, "beats": beats_sortie, "mots": mots}
     return props, stats
 
 

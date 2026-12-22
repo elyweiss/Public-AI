@@ -91,10 +91,19 @@ def valider_beat(beat, ou: str) -> None:
     t = beat.get("type")
     if t not in TYPES_BEAT:
         raise ErreurContenu(f"{ou}.type doit valoir l'un de {sorted(TYPES_BEAT)}")
-    if "image" in beat:
-        exiger_chaine(beat["image"], f"{ou}.image")
-        if not RE_IMAGE.match(beat["image"]):
-            raise ErreurContenu(f"{ou}.image doit être 'NN.jpg' ou 'ressources/<nom>.jpg'")
+    if "image" in beat and "images" in beat:
+        raise ErreurContenu(f"{ou} : utiliser 'image' (une seule) ou 'images' (liste), pas les deux")
+    noms = [beat["image"]] if "image" in beat else beat.get("images", [])
+    if not isinstance(noms, list):
+        raise ErreurContenu(f"{ou}.images doit être une liste")
+    for i, nom in enumerate(noms):
+        exiger_chaine(nom, f"{ou}.images[{i}]")
+        if not RE_IMAGE.match(nom):
+            raise ErreurContenu(f"{ou}.images[{i}] doit être 'NN.jpg' ou 'ressources/<nom>.jpg'")
+    if beat.get("ambiance", "normale") not in ("normale", "sombre"):
+        raise ErreurContenu(f"{ou}.ambiance doit valoir 'normale' ou 'sombre'")
+    if beat.get("ambiance") == "sombre" and t != "phrase":
+        raise ErreurContenu(f"{ou}.ambiance 'sombre' est réservée aux beats de type phrase")
     if "poids" in beat:
         p = beat["poids"]
         if isinstance(p, bool) or not isinstance(p, (int, float)) or p <= 0:
@@ -145,6 +154,18 @@ def valider_beat(beat, ou: str) -> None:
             exiger_chaine(beat["titre"], f"{ou}.titre")
 
 
+def jetons(texte: str) -> list[str]:
+    """Mots normalisés (minuscules, lettres et chiffres) pour retrouver une ancre."""
+    return [m for m in (re.sub(r"[^\w]", "", x.lower()) for x in texte.split()) if m]
+
+
+def trouver_ancre(scene: list[str], ancre: list[str], depuis: int = 0) -> int:
+    for i in range(depuis, len(scene) - len(ancre) + 1):
+        if scene[i:i + len(ancre)] == ancre:
+            return i
+    return -1
+
+
 def valider_brief(brief: dict, serie: str, min_mots: int) -> None:
     if not isinstance(brief, dict):
         raise ErreurContenu("le brief doit être un objet JSON")
@@ -155,8 +176,14 @@ def valider_brief(brief: dict, serie: str, min_mots: int) -> None:
         raise ErreurContenu("qwen doit être un objet (modele, extrait, transcription)")
     for cle in ("modele", "extrait", "transcription"):
         exiger_chaine(q.get(cle), f"qwen.{cle}")
-    if not q["extrait"].startswith("medias/"):
-        raise ErreurContenu("qwen.extrait doit être un chemin MEGA sous medias/")
+    # Chemin depuis la racine du Cloud Drive MEGA, par exemple voix/ma-voix.wav.
+    ext = q["extrait"]
+    if ext.startswith("/") or ".." in ext.split("/") or not ext.lower().endswith((".wav", ".mp3", ".flac")):
+        raise ErreurContenu("qwen.extrait doit être un chemin relatif sur MEGA vers un fichier audio (ex. voix/ma-voix.wav)")
+    if "debut_s" in q:
+        d = q["debut_s"]
+        if isinstance(d, bool) or not isinstance(d, (int, float)) or d < 0:
+            raise ErreurContenu("qwen.debut_s doit être un nombre de secondes positif ou nul")
     videos = brief.get("videos")
     if not isinstance(videos, list) or not videos:
         raise ErreurContenu("videos doit être une liste non vide")
@@ -186,8 +213,18 @@ def valider_brief(brief: dict, serie: str, min_mots: int) -> None:
             beats = s.get("beats")
             if not isinstance(beats, list) or not beats:
                 raise ErreurContenu(f"{ous}.beats doit être une liste non vide")
+            js = jetons(s["texte"])
+            pos = 0
             for ib, b in enumerate(beats):
                 valider_beat(b, f"{ous}.beats[{ib}]")
+                # "ancre" : les mots prononcés au moment où le beat doit commencer.
+                if "ancre" in b:
+                    exiger_chaine(b["ancre"], f"{ous}.beats[{ib}].ancre")
+                    i = trouver_ancre(js, jetons(b["ancre"]), pos)
+                    if i < 0:
+                        raise ErreurContenu(f"{ous}.beats[{ib}].ancre introuvable dans le texte de la scène "
+                                            "(ou placée avant l'ancre d'un beat précédent)")
+                    pos = i + 1
         if mots < min_mots:
             raise ErreurContenu(
                 f"{vid} : {mots} mots parlés, il en faut au moins {min_mots} pour dépasser une minute"
@@ -209,6 +246,22 @@ def valider_style(style: dict) -> None:
     f = style["format"]
     if (f["largeur"], f["hauteur"], f["fps"]) != (1080, 1920, 30):
         raise ErreurContenu("style.format doit valoir 1080 x 1920 à 30 images/seconde")
+    # Clés facultatives du modèle « carte » et des transitions.
+    fonds = style["fonds"]
+    if fonds.get("presentation", "plein-ecran") not in ("plein-ecran", "carte"):
+        raise ErreurContenu("style.fonds.presentation doit valoir 'plein-ecran' ou 'carte'")
+    if fonds.get("presentation") == "carte":
+        cles = {"largeur", "hauteur", "centre_vertical", "rayon", "ombre", "inclinaison_deg",
+                "coins_viseur", "couleur_viseur", "types", "ecart_texte"}
+        carte = fonds.get("carte")
+        if not isinstance(carte, dict) or cles - set(carte):
+            raise ErreurContenu(f"style.fonds.carte : clés manquantes {sorted(cles - set(carte or {}))}")
+        if not set(carte["types"]) <= TYPES_BEAT:
+            raise ErreurContenu("style.fonds.carte.types : types de beats inconnus")
+    tr = style["animation"].get("transition")
+    if tr is not None and (not isinstance(tr, dict) or tr.get("type") not in ("coupe", "fondu-flou", "zoom-flou")
+                           or not isinstance(tr.get("duree_images"), int) or tr["duree_images"] < 0):
+        raise ErreurContenu("style.animation.transition : type 'coupe', 'fondu-flou' ou 'zoom-flou' et duree_images entier")
     dens = style["animation"]["densite"]
     if set(dens) != TYPES_BEAT:
         raise ErreurContenu(f"style.animation.densite doit couvrir exactement {sorted(TYPES_BEAT)}")
@@ -270,12 +323,14 @@ def cmd_extraire(args) -> None:
     for isc, s in enumerate(video["scenes"], start=1):
         beats = []
         for b in s["beats"]:
-            beat = {k: v for k, v in b.items() if k != "image"}
-            # Le nom écrit dans le contenu n'est qu'un souhait : seule
-            # attach_media.py déclarera si l'image existe vraiment.
-            beat["image_souhaitee"] = b.get("image")
-            if b.get("image", "").startswith("ressources/"):
-                ressources.add(b["image"].split("/", 1)[1])
+            beat = {k: v for k, v in b.items() if k not in ("image", "images")}
+            # Les noms écrits dans le contenu ne sont que des souhaits : seule
+            # attach_media.py déclarera si les images existent vraiment.
+            noms = [b["image"]] if "image" in b else list(b.get("images", []))
+            beat["images_souhaitees"] = noms
+            for nom in noms:
+                if nom.startswith("ressources/"):
+                    ressources.add(nom.split("/", 1)[1])
             beats.append(beat)
             nb_beats += 1
         scenes.append({"numero": f"{isc:02d}", "texte": s["texte"], "beats": beats})
