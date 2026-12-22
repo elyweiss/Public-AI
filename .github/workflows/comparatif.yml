@@ -1,0 +1,324 @@
+name: Vidéos comparatives
+
+# Ajouter un script comparatif/<nom>.txt dans le dépôt privé suffit : ce workflow
+# choisit les animations, crée la voix, puis monte la vidéo.
+# Les journaux de ce dépôt public sont lisibles par tous : aucune étape
+# n'affiche le texte d'un script.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scripts:
+        description: "Noms des scripts, séparés par des virgules (vide = tous les nouveaux)"
+        required: false
+        default: ""
+        type: string
+      volume_musique:
+        description: "Volume de la musique, de 0 à 1"
+        required: false
+        default: "0.25"
+        type: string
+  schedule:
+    # Tous les matins à 5 h 47 UTC : les nouveaux scripts partent tout seuls.
+    - cron: "47 5 * * *"
+
+permissions:
+  contents: read
+
+# Un seul lancement à la fois : une vidéo n'est jamais produite deux fois.
+concurrency:
+  group: comparatif
+  cancel-in-progress: false
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  PYTHONUNBUFFERED: "1"
+  DUREE_MIN: "60"
+  LUFS_CIBLE: "-14"
+
+jobs:
+  liste:
+    name: Trouver les nouveaux scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      ids: ${{ steps.lister.outputs.ids }}
+      nombre: ${{ steps.lister.outputs.nombre }}
+    steps:
+      - name: Récupérer le dépôt public
+        uses: actions/checkout@v6
+
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+
+      - name: Installer Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Installer les outils
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash >/dev/null
+          rclone help backends | grep -qw mega || { echo "::error::rclone sans support MEGA"; exit 1; }
+
+      - name: Lire la liste des vidéos déjà faites
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          if [ -z "$MEGA_EMAIL" ] || [ -z "$MEGA_PASSWORD" ]; then
+            echo "::error::secrets MEGA_EMAIL et MEGA_PASSWORD requis"; exit 1
+          fi
+          masque=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$masque"
+          export RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL" RCLONE_CONFIG_MEGA_PASS="$masque"
+          # Sans accès à MEGA on s'arrête : sinon toutes les vidéos seraient refaites.
+          rclone mkdir mega:medias/comparatif/faits
+          rclone lsf mega:medias/comparatif/faits > faits.txt
+
+      - name: Lister les vidéos à produire
+        id: lister
+        env:
+          SCRIPTS: ${{ inputs.scripts }}
+        run: |
+          python comparatif/regie.py lister --prive prive --scripts "$SCRIPTS" --faits faits.txt
+
+  video:
+    name: Vidéo ${{ matrix.id }}
+    needs: liste
+    if: needs.liste.outputs.nombre != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        id: ${{ fromJSON(needs.liste.outputs.ids) }}
+    env:
+      VIDEO_ID: ${{ matrix.id }}
+      VOLUME_MUSIQUE: ${{ inputs.volume_musique || '0.25' }}
+      TRAVAIL: ${{ github.workspace }}/travail/${{ matrix.id }}
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+    steps:
+      - name: Récupérer le dépôt public
+        uses: actions/checkout@v6
+
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+
+      - name: Vérifier le volume de la musique
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          try:
+              ok = 0.0 <= float(os.environ["VOLUME_MUSIQUE"]) <= 1.0
+          except ValueError:
+              ok = False
+          if not ok:
+              print("::error::volume_musique doit être un nombre entre 0 et 1")
+              sys.exit(2)
+          PY
+
+      - name: Installer Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: comparatif/package-lock.json
+
+      - name: Installer FFmpeg, sox et les outils de montage
+        run: |
+          sudo apt-get update -qq
+          # sox (binaire et formats) est nécessaire à Qwen3-TTS.
+          sudo apt-get install -y -qq ffmpeg sox libsox-fmt-all >/dev/null
+          python -m pip install --quiet numpy scipy soundfile fonttools brotli skia-pathops
+
+      - name: Installer rclone depuis son site officiel
+        run: |
+          # Le paquet Ubuntu de rclone est compilé sans le support MEGA.
+          curl -fsSL https://rclone.org/install.sh | sudo bash >/dev/null
+          rclone help backends | grep -qw mega || { echo "::error::rclone sans support MEGA"; exit 1; }
+
+      - name: Configurer l'accès MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          masque=$(rclone obscure "$MEGA_PASSWORD")
+          # Le mot de passe obscurci dérive du secret : on le masque aussi.
+          echo "::add-mask::$masque"
+          {
+            echo "RCLONE_CONFIG_MEGA_TYPE=mega"
+            echo "RCLONE_CONFIG_MEGA_USER=$MEGA_EMAIL"
+            echo "RCLONE_CONFIG_MEGA_PASS=$masque"
+          } >> "$GITHUB_ENV"
+
+      - name: Choisir les animations à partir du script
+        id: plan
+        run: |
+          python comparatif/regie.py plan --prive prive --id "$VIDEO_ID" --sortie "$TRAVAIL"
+
+      - name: Reprendre ce qui existe déjà sur MEGA
+        env:
+          EXTRAIT: ${{ steps.plan.outputs.extrait }}
+        run: |
+          mkdir -p "$TRAVAIL/voix"
+          rclone copyto "mega:$EXTRAIT" "$TRAVAIL/ma-voix.wav"
+          if rclone lsf "mega:medias/comparatif/$VIDEO_ID/voix/" >/dev/null 2>&1; then
+            rclone copy "mega:medias/comparatif/$VIDEO_ID/voix" "$TRAVAIL/voix" || echo "::warning::copie partielle (voix)"
+          fi
+          echo "Déjà prêts : $(find "$TRAVAIL/voix" -name '[0-9][0-9].wav' | wc -l) piste(s)"
+
+      - name: Installer Qwen3-TTS
+        run: |
+          # Environnement à part : ses versions ne gênent pas les outils de montage.
+          python -m venv "$RUNNER_TEMP/voix"
+          "$RUNNER_TEMP/voix/bin/pip" install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          "$RUNNER_TEMP/voix/bin/pip" install --quiet qwen-tts soundfile
+
+      - name: Garder le modèle Qwen en cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.HF_HOME }}
+          key: qwen3-tts-${{ runner.os }}-${{ steps.plan.outputs.modele }}
+
+      # La durée minimale est assurée au montage, qui allonge un peu les silences.
+      - name: Générer la voix off (Qwen3-TTS)
+        run: |
+          "$RUNNER_TEMP/voix/bin/python" comparatif/voix.py \
+            --script "$TRAVAIL/script.json" --reference "$TRAVAIL/ma-voix.wav" \
+            --sortie "$TRAVAIL/voix" --duree-min 0 --silence 0.3
+
+      - name: Déposer la voix off sur MEGA avant le montage
+        run: |
+          rclone copy "$TRAVAIL/voix" "mega:medias/comparatif/$VIDEO_ID/voix" --include "*.wav" --include "*.json"
+          echo "Voix off déposée"
+
+      - name: Installer Remotion
+        working-directory: comparatif
+        run: |
+          npm ci --no-audit --no-fund
+          npx remotion browser ensure
+
+      - name: Préparer les animations, la physique et les bruitages
+        run: |
+          python comparatif/montage.py --dossier "$TRAVAIL" --public "$TRAVAIL/public"
+
+      - name: Monter la vidéo (Remotion)
+        working-directory: comparatif
+        run: |
+          npx remotion render src/index.ts Comparatif "$TRAVAIL/image.mp4" --public-dir="$TRAVAIL/public" \
+            --muted --gl=swangle --concurrency=100% --crf=17 --jpeg-quality=92 --timeout=120000 --log=error
+
+      - name: Mixer la voix, la musique et les bruitages
+        run: |
+          set -euo pipefail
+          duree=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$TRAVAIL/image.mp4")
+          fondu=$(python3 -c "import sys; print(f'{max(0.0, float(sys.argv[1]) - 2.0):.3f}')" "$duree")
+
+          # Une musique tirée au hasard parmi music1 ... music4.
+          musique=""
+          if rclone lsf "mega:music/" --files-only > "$TRAVAIL/musiques.txt" 2>/dev/null; then
+            choix=$(grep -iE '^music[0-9]+\.(mp3|wav|m4a|aac|ogg|flac)$' "$TRAVAIL/musiques.txt" | shuf -n 1 || true)
+            if [ -n "$choix" ]; then
+              rclone copyto "mega:music/$choix" "$TRAVAIL/$choix"
+              musique="$TRAVAIL/$choix"
+              echo "Musique : $choix"
+            fi
+          fi
+          entree=(-stream_loop -1 -i "$musique")
+          if [ -z "$musique" ]; then
+            echo "::warning::aucune musique music1..music4 dans music/ : voix et bruitages seuls"
+            entree=(-f lavfi -i "anullsrc=r=48000:cl=stereo")
+          fi
+          # La voix sert de clé au compresseur : la musique s'abaisse quand elle parle.
+          ffmpeg -v error -y -i "$TRAVAIL/voix-finale.wav" -i "$TRAVAIL/effets.wav" "${entree[@]}" -filter_complex "\
+            [0:a]loudnorm=I=-16:TP=-2:LRA=11,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=0:${duree},asplit=2[voix][cle];\
+            [1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.55,apad,atrim=0:${duree}[fx];\
+            [2:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${VOLUME_MUSIQUE},atrim=0:${duree},asetpts=PTS-STARTPTS,afade=t=out:st=${fondu}:d=2.0[mus];\
+            [mus][cle]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350:makeup=1[baissee];\
+            [voix][fx][baissee]amix=inputs=3:duration=first:normalize=0,alimiter=limit=0.95:level=false[mix]" \
+            -map "[mix]" -t "$duree" -c:a pcm_s16le "$TRAVAIL/mix.wav"
+
+          # Volume calé à -14 LUFS : mesure, puis correction linéaire (deux passes).
+          ffmpeg -hide_banner -nostats -i "$TRAVAIL/mix.wav" \
+            -af "loudnorm=I=${LUFS_CIBLE}:TP=-1.5:LRA=11:print_format=json" -f null - 2> "$TRAVAIL/mesure.txt"
+          filtre=$(python3 - "$TRAVAIL/mesure.txt" "$LUFS_CIBLE" <<'PY'
+          import json, re, sys
+          m = json.loads(re.findall(r"\{[^{}]*\}", open(sys.argv[1], encoding="utf-8").read())[-1])
+          print(f"loudnorm=I={sys.argv[2]}:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
+                f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
+          PY
+          )
+          ffmpeg -v error -y -i "$TRAVAIL/image.mp4" -i "$TRAVAIL/mix.wav" -map 0:v:0 -map 1:a:0 -c:v copy \
+            -af "$filtre,aresample=48000" -c:a aac -b:a 192k -movflags +faststart "$TRAVAIL/final.mp4"
+
+      - name: Vérifier la durée, le format et le volume
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          t = os.environ["TRAVAIL"]
+          f = f"{t}/final.mp4"
+          info = json.loads(subprocess.run(
+              ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,r_frame_rate",
+               "-of", "json", f], check=True, capture_output=True, text=True).stdout)
+          video = next(s for s in info["streams"] if s["codec_type"] == "video")
+          duree = float(info["format"]["duration"])
+          mesure = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", f, "-af", "ebur128=peak=true",
+                                   "-f", "null", "-"], capture_output=True, text=True).stderr
+          lufs = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", mesure)[-1])
+          rapport = {"id": os.environ["VIDEO_ID"], "duree_s": round(duree, 2), "largeur": video["width"],
+                     "hauteur": video["height"], "images_par_seconde": video["r_frame_rate"], "lufs_integre": lufs}
+          json.dump(rapport, open(f"{t}/rapport.json", "w"), indent=2)
+          print(json.dumps(rapport, indent=2))
+          erreurs = []
+          if (video["width"], video["height"]) != (1080, 1920):
+              erreurs.append("format différent de 1080x1920")
+          if video["r_frame_rate"] != "60/1":
+              erreurs.append("cadence différente de 60 images/seconde")
+          if duree < float(os.environ["DUREE_MIN"]):
+              erreurs.append(f"durée {duree:.1f} s inférieure au minimum")
+          if abs(lufs - float(os.environ["LUFS_CIBLE"])) > 1.0:
+              erreurs.append(f"volume {lufs} LUFS hors de la cible")
+          for e in erreurs:
+              print(f"::error::{e}")
+          sys.exit(1 if erreurs else 0)
+          PY
+
+      - name: Déposer la vidéo finie sur MEGA, horodatée
+        env:
+          SIGNATURE: ${{ steps.plan.outputs.signature }}
+        run: |
+          cible="videos/comparatif/${VIDEO_ID}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          rclone copyto "$TRAVAIL/final.mp4" "mega:$cible"
+          rclone lsf "mega:$cible" >/dev/null
+          # Ce repère évite de refaire la même vidéo au prochain lancement.
+          echo "$cible" > "$TRAVAIL/fait.txt"
+          rclone copyto "$TRAVAIL/fait.txt" "mega:medias/comparatif/faits/${VIDEO_ID}-${SIGNATURE}"
+          echo "Vidéo déposée : $cible"
+
+      # Rapport chiffré seulement : les artifacts d'un dépôt public sont
+      # téléchargeables par tous, la vidéo elle-même reste sur MEGA.
+      - name: Joindre le rapport de la vidéo
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: rapport-comparatif-${{ matrix.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.TRAVAIL }}/rapport.json
+          if-no-files-found: ignore
+          retention-days: 14
