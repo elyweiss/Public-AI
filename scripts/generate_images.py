@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import json
 import os
 import re
@@ -65,10 +64,25 @@ def est_jpeg(donnees: bytes) -> bool:
     return len(donnees) > 1000 and donnees[:3] == b"\xff\xd8\xff"
 
 
-def appeler_flux(compte: str, jeton: str, modele: str, prompt: str, etapes: int, graine: int,
+def detail_erreur(e: "urllib.error.HTTPError", prompt: str) -> str:
+    """Codes et messages d'erreur renvoyés par Cloudflare, sans jamais le texte du prompt."""
+    try:
+        corps = json.loads(e.read().decode("utf-8", "replace"))
+        erreurs = corps.get("errors") or []
+        morceaux = [f"code {x.get('code')} : {x.get('message', '')}" for x in erreurs if isinstance(x, dict)]
+        texte = " | ".join(morceaux) or "réponse sans détail"
+    except Exception:
+        texte = "réponse illisible"
+    if prompt:
+        texte = texte.replace(prompt, "[prompt masqué]")
+    return texte[:300]
+
+
+def appeler_flux(compte: str, jeton: str, modele: str, prompt: str, etapes: int,
                  essais: int = 5) -> bytes:
     url = f"https://api.cloudflare.com/client/v4/accounts/{compte}/ai/run/{modele}"
-    corps = json.dumps({"prompt": prompt, "steps": etapes, "seed": graine}).encode("utf-8")
+    # Seuls "prompt" et "steps" sont acceptés : tout autre champ (seed...) est refusé (code 5006).
+    corps = json.dumps({"prompt": prompt, "steps": etapes}).encode("utf-8")
     attente = 5.0
     for essai in range(1, essais + 1):
         req = urllib.request.Request(url, data=corps, method="POST", headers={
@@ -85,7 +99,7 @@ def appeler_flux(compte: str, jeton: str, modele: str, prompt: str, etapes: int,
                 time.sleep(attente)
                 attente *= 2
                 continue
-            raise ErreurImage(f"Cloudflare a refusé la requête (HTTP {e.code}) : vérifier CF_ACCOUNT_ID et CF_API_TOKEN")
+            raise ErreurImage(f"Cloudflare a refusé la requête (HTTP {e.code}) : {detail_erreur(e, prompt)}")
         except (urllib.error.URLError, TimeoutError) as e:
             print(f"  réseau : {type(e).__name__}, nouvel essai {essai}/{essais}")
             time.sleep(attente)
@@ -186,8 +200,13 @@ def main() -> int:
     if args.verifier_seulement:
         return 0
 
-    compte = os.environ.get("CF_ACCOUNT_ID", "")
-    jeton = os.environ.get("CF_API_TOKEN", "")
+    # Un espace ou un retour à la ligne collé avec le secret donne un HTTP 400.
+    compte = os.environ.get("CF_ACCOUNT_ID", "").strip()
+    jeton = os.environ.get("CF_API_TOKEN", "").strip()
+    if not re.fullmatch(r"[0-9a-f]{32}", compte):
+        print("::error::CF_ACCOUNT_ID doit faire 32 caractères hexadécimaux (0-9, a-f) : "
+              "c'est l'identifiant de compte, pas l'adresse e-mail ni le jeton", file=sys.stderr)
+        return 2
     if not compte or not jeton:
         print("::error::secrets CF_ACCOUNT_ID et CF_API_TOKEN requis", file=sys.stderr)
         return 2
@@ -199,13 +218,14 @@ def main() -> int:
         if f"{vid}/{nom}" in existants:
             sautees += 1
             continue
-        # Graine stable : relancer donne la même image tant que le prompt ne change pas.
-        graine = int(hashlib.sha256(f"{vid}/{nom}/{prompt}".encode()).hexdigest()[:8], 16)
         try:
-            image = appeler_flux(compte, jeton, modele, prompt, etapes, graine)
+            image = appeler_flux(compte, jeton, modele, prompt, etapes)
         except ErreurImage as e:
             print(f"::warning::{vid}/{nom} : {e}")
             echecs += 1
+            if echecs >= 3 and faites == 0:
+                print("::error::trois refus d'affilée sans aucune image : arrêt, voir le détail ci-dessus")
+                break
             continue
         cible = sortie / vid / nom
         cible.parent.mkdir(parents=True, exist_ok=True)
