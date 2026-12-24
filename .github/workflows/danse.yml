@@ -1,0 +1,238 @@
+name: Vidéos danse
+
+# Ajouter danse/<nom>.txt et une musique du même nom dans le dépôt privé suffit :
+# ce workflow écoute la musique, choisit la tenue, le décor, le public et les gestes,
+# calcule le mouvement des tissus, rend les images sur plusieurs machines et monte la vidéo.
+# Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scripts:
+        description: "Noms des vidéos, séparés par des virgules (vide = toutes les nouvelles)"
+        required: false
+        default: ""
+        type: string
+  schedule:
+    # Tous les matins à 6 h 17 UTC : les nouvelles vidéos partent toutes seules.
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: read
+
+# Un seul lancement à la fois : une vidéo n'est jamais produite deux fois.
+concurrency:
+  group: danse
+  cancel-in-progress: false
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  PYTHONUNBUFFERED: "1"
+  LUFS_CIBLE: "-14"
+
+jobs:
+  liste:
+    name: Lire les textes et écouter les musiques
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      ids: ${{ steps.lister.outputs.ids }}
+      parties: ${{ steps.lister.outputs.parties }}
+      nombre: ${{ steps.lister.outputs.nombre }}
+    steps:
+      - name: Récupérer le dépôt public
+        uses: actions/checkout@v6
+
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+
+      - name: Installer Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Installer les outils
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -m pip install --quiet numpy
+          bash danse/scripts/mega.sh
+
+      - name: Lire la liste des vidéos déjà faites
+        run: |
+          # Sans accès à MEGA on s'arrête : sinon toutes les vidéos seraient refaites.
+          rclone mkdir mega:medias/danse/faits
+          rclone lsf mega:medias/danse/faits > faits.txt
+
+      - name: Préparer les chorégraphies
+        id: lister
+        env:
+          SCRIPTS: ${{ inputs.scripts }}
+        run: python danse/regie.py lister --prive prive --faits faits.txt --noms "$SCRIPTS" --sortie plans --lecture lecture
+
+      - name: Déposer sur MEGA ce qui a été compris du texte
+        if: steps.lister.outputs.nombre != '0'
+        env:
+          IDS: ${{ steps.lister.outputs.ids }}
+        run: |
+          rclone copy lecture mega:medias/danse/lecture
+          # Dossiers créés d'avance : MEGA accepte les doublons si plusieurs machines les créent en même temps.
+          rclone mkdir mega:videos/danse
+          for id in $(jq -r '.[]' <<< "$IDS"); do rclone mkdir "mega:medias/danse/en-cours/$id-$GITHUB_RUN_ID"; done
+
+      - name: Transmettre les chorégraphies
+        if: steps.lister.outputs.nombre != '0'
+        uses: actions/upload-artifact@v6
+        with:
+          name: plans
+          path: plans
+          retention-days: 1
+          if-no-files-found: error
+
+  tissus:
+    name: Tissus de ${{ matrix.id }}
+    needs: liste
+    if: needs.liste.outputs.nombre != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ${{ fromJSON(needs.liste.outputs.ids) }}
+    env:
+      VIDEO_ID: ${{ matrix.id }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: danse/package-lock.json
+      - uses: actions/download-artifact@v7
+        with:
+          name: plans
+          path: plans
+      - name: Simuler la daraa et le turban
+        working-directory: danse
+        run: |
+          npm ci --no-audit --no-fund
+          npx esbuild simuler.ts --bundle --platform=node --outfile="$RUNNER_TEMP/simuler.cjs" --log-level=warning
+          node "$RUNNER_TEMP/simuler.cjs" "../plans/$VIDEO_ID/plan.json" ../tissus
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tissus-${{ matrix.id }}
+          path: tissus
+          retention-days: 1
+          if-no-files-found: error
+
+  rendu:
+    name: ${{ matrix.partie.id }}, partie ${{ matrix.partie.numero }} sur ${{ matrix.partie.total }}
+    needs: [liste, tissus]
+    # Si une vidéo a échoué, les autres continuent.
+    if: ${{ !cancelled() && needs.liste.result == 'success' && needs.liste.outputs.nombre != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        partie: ${{ fromJSON(needs.liste.outputs.parties) }}
+    env:
+      VIDEO_ID: ${{ matrix.partie.id }}
+      NUMERO: ${{ matrix.partie.numero }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: danse/package-lock.json
+      - uses: actions/download-artifact@v7
+        with:
+          name: plans
+          path: plans
+      - uses: actions/download-artifact@v7
+        with:
+          name: tissus-${{ matrix.partie.id }}
+          path: tissus
+      - name: Installer FFmpeg, Remotion et l'accès MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          bash danse/scripts/mega.sh
+          cd danse
+          npm ci --no-audit --no-fund
+          npx remotion browser ensure --chrome-mode=headless-shell
+      - name: Rendre les images
+        working-directory: danse
+        run: |
+          mkdir -p ../public ../parties
+          cp "../plans/$VIDEO_ID/plan.json" "../tissus/tissu-$NUMERO.bin" ../public/
+          bash scripts/partie.sh ../public "$NUMERO" "../parties/partie-$(printf %02d "$NUMERO").mp4"
+      # Les artifacts d'un dépôt public sont téléchargeables par tous : les images passent par MEGA.
+      - name: Déposer la partie sur MEGA
+        run: rclone copy parties "mega:medias/danse/en-cours/$VIDEO_ID-$GITHUB_RUN_ID" --retries 6 --retries-sleep 20s
+
+  montage:
+    name: Monter ${{ matrix.id }}
+    needs: [liste, rendu]
+    if: ${{ !cancelled() && needs.liste.result == 'success' && needs.liste.outputs.nombre != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ${{ fromJSON(needs.liste.outputs.ids) }}
+    env:
+      VIDEO_ID: ${{ matrix.id }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v7
+        with:
+          name: plans
+          path: plans
+      - name: Installer FFmpeg et l'accès MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -m pip install --quiet numpy
+          bash danse/scripts/mega.sh
+      - name: Assembler les images et la musique
+        run: |
+          plan="plans/$VIDEO_ID/plan.json"
+          rclone copy "mega:medias/danse/en-cours/$VIDEO_ID-$GITHUB_RUN_ID" parties --retries 6 --retries-sleep 20s
+          python danse/regie.py son --prive prive --id "$VIDEO_ID" --plan "$plan" --sortie musique.wav
+          bash danse/scripts/montage.sh "$plan" parties musique.wav final.mp4
+      - name: Déposer la vidéo finie sur MEGA, horodatée
+        run: |
+          signature=$(jq -r .signature "plans/$VIDEO_ID/plan.json")
+          cible="videos/danse/${VIDEO_ID}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          rclone copyto final.mp4 "mega:$cible"
+          rclone lsf "mega:$cible" >/dev/null
+          # Ce repère évite de refaire la même vidéo au prochain lancement.
+          echo "$cible" > fait.txt
+          rclone copyto fait.txt "mega:medias/danse/faits/$VIDEO_ID-$signature"
+          # Les morceaux de cette vidéo ne servent plus.
+          rclone purge "mega:medias/danse/en-cours/$VIDEO_ID-$GITHUB_RUN_ID" || echo "::warning::morceaux non effacés sur MEGA"
+          echo "Vidéo déposée : $cible"
