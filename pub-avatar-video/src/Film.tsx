@@ -25,7 +25,7 @@ const PLEIN = [0, 3, 5, 6]; // plans où l'avatar est dans le vrai décor : le t
 const groupes = phrases.flatMap((p, n) => { const r: {n: number; g: Mot[]}[] = [{n, g: []}]; p.mots.forEach((m, i) => { const {g} = r[r.length - 1]; g.push(m); if (i < p.mots.length - 1 && (/[.?!]$/.test(m.t) || (m.t.endsWith(',') && p.mots.length - i - 1 > 1) || (g.length >= 4 && p.mots.length - i - 1 > 1))) r.push({n, g: []}); }); return r; });
 const SousTitres: React.FC<{t: number}> = ({t}) => {
 	const i = groupes.findIndex(({g}, k) => t >= g[0].a - 0.05 && t < Math.min((groupes[k + 1]?.g[0].a ?? 1e9) - 0.05, g[g.length - 1].b + 0.6)); if (i < 0) return null;
-	const {g, n} = groupes[i]; if (t >= coupe[n + 1] - 1e-6) return null; // rien ne déborde sur le plan suivant
+	const {g, n} = groupes[i]; if (t >= coupe[n + 1] - 1e-6 || (n === 1 && t > mot(1, 3) - 0.12 && g[0].a < mot(1, 3) - 0.01)) return null; // rien ne déborde sur le plan suivant
 	const v = g.reduce((q, m, k) => (t >= m.a - 0.03 ? k : q), 0), p = at(t, g[0].a - 0.05, 0.2, E.arrive);
 	return <div style={{position: 'absolute', left: 40, right: 40, top: PLEIN.includes(n) || (n === 1 && t > mot(1, 3) - 0.12) ? 190 : 1345, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '10px 4px', opacity: p, transform: `scale(${0.92 + 0.08 * p})`}}>
 		{g.map((m, k) => <span key={k} style={{fontFamily: 'Poppins', fontWeight: 800, fontSize: 70, lineHeight: 1.14, color: k === v ? NOIR : '#fff', padding: '2px 15px 4px', borderRadius: 16, background: k === v ? VERT : 'transparent', WebkitTextStroke: k === v ? undefined : `16px ${NOIR}`, paintOrder: 'stroke fill', whiteSpace: 'nowrap'}}>{m.t}</span>)}
@@ -45,7 +45,7 @@ const jeu = (n: number, t: number, D: number, abs: number): Jeu => {
 	switch (n) {
 		case 0: { // il pose la sacoche sur le montant en métal, la lâche, puis la montre
 			const p = at(t, 0.05, 0.43, (x) => x * x), b = {...base, x: 868, y: 372, k: 0.68, tete: etapes(t, [[0, -0.08], [M(0, 1), 0.03], [M(0, 6) - 0.1, 0.08]])}, x = lerp(312, 196, p), q = at(t, 0.8, 0.45);
-			return {...b, d: mele(BAS, OUVERT, at(t, M(0, 5) - 0.1, 0.45)), g: mele(vise(b, 'g', x + 340, 1352, 1, 0.9, 'prise'), B(etapes(t, [[0, -0.02], [M(0, 5), 0.14]]), 0.1), q), couches: [{img: 'plans/sac-snap.png', w: 364, x, y: 738 + 4 * Math.sin(Math.PI * clamp((t - 0.48) / 0.12)), rang: 1}]}; }
+			return {...b, d: mele(BAS, OUVERT, at(t, M(0, 5) - 0.1, 0.45)), g: mele(vise(b, 'g', x + 340, 1352, 1, 0.9, 'prise'), B(etapes(t, [[0, -0.02], [M(0, 5), -0.05]]), 0.1), q), couches: [{img: 'plans/sac-snap.png', w: 364, x, y: 738 + 4 * Math.sin(Math.PI * clamp((t - 0.48) / 0.12)), rang: 1}]}; }
 		case 1: {
 			if (t < M(1, 3) - 0.12) return {...base, x: 560, tete: -0.05 * at(t, 0, 0.4), d: mele(BAS, MONTRE, at(t, 0.05, 0.4)), g: BAS};
 			const u = t - M(1, 3) + 0.12, c = (1 - Math.cos(u * 2 * Math.PI / 0.95)) / 2, d = 1 - c; // il s'entraîne, la sacoche reste accrochée
