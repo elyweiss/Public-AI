@@ -6,8 +6,6 @@ name: Pub sacoche avatar dessiné
 # Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
 
 on:
-  push:
-    branches: [claude/pub-sacoche-avatar-dessine]
   workflow_dispatch:
     inputs:
       parties:
