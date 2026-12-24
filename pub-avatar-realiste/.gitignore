@@ -1,0 +1,4 @@
+node_modules/
+public/
+src/voix.json
+src/nombre.json

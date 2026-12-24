@@ -1,0 +1,10 @@
+import {Easing} from 'remotion';
+import * as THREE from 'three';
+export const W = 1080, H = 1920, FPS = 30;
+export const clamp = (x: number, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+export const lerp = (a: number, b: number, p: number) => a + (b - a) * p;
+export const doux = (x: number) => { x = clamp(x); return x * x * (3 - 2 * x); };
+export const E = {pose: Easing.bezier(0.6, 0, 0.15, 1), rebond: (x: number) => (x >= 1 ? 1 : 1 - Math.exp(-6.5 * x) * Math.cos(9 * x)), arrive: Easing.bezier(0.16, 1, 0.3, 1)};
+export const at = (t: number, a: number, d: number, e: (x: number) => number = E.pose) => e(clamp((t - a) / d));
+export const alea = (n: number) => { let s = n; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
+export const toile = (w: number, h: number, f: (g: CanvasRenderingContext2D) => void) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d') as CanvasRenderingContext2D); const x = new THREE.CanvasTexture(c); x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = 8; return x; };
