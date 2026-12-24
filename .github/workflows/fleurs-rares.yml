@@ -1,0 +1,157 @@
+name: Vidéos fleurs rares
+
+# Un champ de fleurs rares la nuit, des pétales qui tombent, une boucle parfaite de 5 secondes.
+# La scène 3D est calculée une seule fois, puis peinte dans chaque couleur demandée :
+# un lancement donne autant de vidéos que de couleurs, déposées sur MEGA dans videos/fleurs-rares/.
+
+on:
+  # ESSAI, à retirer avant la fusion
+  push:
+    branches: [claude/project-thread-p6col8]
+  workflow_dispatch:
+    inputs:
+      fleur:
+        description: "Fleur"
+        required: true
+        default: pavot-bleu
+        type: choice
+        options:
+          - pavot-bleu
+          - orchidee-fantome
+          - reine-de-la-nuit
+          - fleur-chauve-souris
+          - liane-de-jade
+          - camelia-middlemist
+          - lycoris
+      couleurs:
+        description: "Couleurs, séparées par des virgules : rouge, violet, blanc, bleu, turquoise, rose, or, vert, noir (ou « toutes »)"
+        required: true
+        default: "bleu, violet, rouge"
+        type: string
+      format:
+        description: "Format de l'image"
+        required: true
+        default: horizontal
+        type: choice
+        options: [horizontal, vertical]
+      boucles:
+        description: "Nombre de boucles de 5 secondes"
+        required: true
+        default: "3"
+        type: choice
+        options: ["2", "3", "4", "6"]
+      variation:
+        description: "Numéro de variation : change la disposition des fleurs, les pétales et la musique"
+        required: true
+        default: "1"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fleurs-rares
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  FLEUR: ${{ inputs.fleur || 'pavot-bleu' }}
+  FORMAT: ${{ inputs.format || 'horizontal' }}
+  BOUCLES: ${{ inputs.boucles || '3' }}
+  VARIATION: ${{ inputs.variation || '1' }}
+  EN_COURS: medias/fleurs-rares/en-cours/${{ github.run_id }}
+
+jobs:
+  preparation:
+    name: Préparer le lancement
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      couleurs: ${{ steps.regie.outputs.couleurs }}
+      liste: ${{ steps.regie.outputs.liste }}
+      parties: ${{ steps.regie.outputs.parties }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Contrôler les choix
+        id: regie
+        env:
+          COULEURS: ${{ inputs.couleurs || 'bleu, violet, rouge' }}
+        run: python3 fleurs-rares/regie.py
+      - name: Créer les dossiers sur MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: bash fleurs-rares/mega.sh
+      # Créés d'avance : MEGA accepte les doublons si plusieurs machines les créent en même temps.
+      - env:
+          LISTE: ${{ steps.regie.outputs.liste }}
+        run: |
+          rclone mkdir mega:videos/fleurs-rares
+          for c in ${LISTE//,/ }; do rclone mkdir "mega:$EN_COURS/$c"; done
+
+  rendu:
+    name: Images ${{ matrix.partie }}
+    needs: preparation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      max-parallel: 15
+      matrix:
+        partie: ${{ fromJSON(needs.preparation.outputs.parties) }}
+    env:
+      PARTIE: ${{ matrix.partie }}
+      LISTE: ${{ needs.preparation.outputs.liste }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Installer Blender, FFmpeg et l'accès MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 >/dev/null
+          python -m pip install --quiet bpy==5.3.1 opencv-python-headless
+          bash fleurs-rares/mega.sh
+      - name: Calculer les images
+        run: python fleurs-rares/scene.py --fleur "$FLEUR" --format "$FORMAT" --graine "$VARIATION" --images "$PARTIE" --sortie brut
+      - name: Peindre chaque couleur
+        run: python fleurs-rares/couleurs.py --brut brut --couleurs "$LISTE" --sortie parties
+      # Les artifacts d'un dépôt public sont téléchargeables par tous : les images passent par MEGA.
+      - name: Déposer la partie sur MEGA
+        run: rclone copy parties "mega:$EN_COURS" --retries 6 --retries-sleep 20s
+
+  montage:
+    name: Vidéo ${{ matrix.couleur }}
+    needs: [preparation, rendu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        couleur: ${{ fromJSON(needs.preparation.outputs.couleurs) }}
+    env:
+      COULEUR: ${{ matrix.couleur }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Installer FFmpeg et l'accès MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-numpy >/dev/null
+          bash fleurs-rares/mega.sh
+      - name: Assembler la boucle et composer le son
+        run: |
+          rclone copy "mega:$EN_COURS/$COULEUR" parties --retries 6 --retries-sleep 20s
+          bash fleurs-rares/montage.sh parties "$BOUCLES" "$VARIATION" final.mp4
+      - name: Déposer la vidéo finie sur MEGA, horodatée
+        run: |
+          cible="videos/fleurs-rares/${FLEUR}_${COULEUR}_${FORMAT}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          rclone copyto final.mp4 "mega:$cible"
+          rclone lsf "mega:$cible" >/dev/null
+          echo "Vidéo déposée : $cible" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Les morceaux de cette couleur ne servent plus.
+          rclone purge "mega:$EN_COURS/$COULEUR" || echo "::warning::morceaux non effacés sur MEGA"
