@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rend une partie de la vidéo : bash scripts/partie.sh <numéro, à partir de 0> <nombre de parties> <sortie.mp4>
-# src/voix.json, src/nombre.json et public/ (avatar, photos, images de la vidéo) doivent être en place.
+# src/voix.json et public/ (avatar, photos, plans) doivent être en place.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 images=$(node -p "Math.round(require('./src/voix.json').fin * 30)")
