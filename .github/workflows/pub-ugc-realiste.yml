@@ -18,9 +18,6 @@ on:
         description: "Garder la voix d'un lancement de moins de 7 jours : son numéro, à la fin de son adresse. Vide : nouvelle voix"
         required: false
         default: ""
-  push: # deuxième essai sur la branche, à retirer
-    branches: [claude/project-thread-qa5sl3]
-    paths: [.github/workflows/pub-ugc-realiste.yml]
 
 permissions:
   contents: read
