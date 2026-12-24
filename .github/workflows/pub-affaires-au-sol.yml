@@ -6,8 +6,6 @@ name: Pub affaires au sol
 # Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
 
 on:
-  push:
-    branches: [claude/project-thread-jl6qea]
   workflow_dispatch:
     inputs:
       parties:
@@ -32,7 +30,7 @@ concurrency:
 env:
   DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
   PARTIES: ${{ inputs.parties || '8' }}
-  REPRISE: ${{ inputs.reprise || '51636140356' }}
+  REPRISE: ${{ inputs.reprise }}
 
 jobs:
   son:
