@@ -1,0 +1,152 @@
+name: Avatar Blender
+
+# Anime un avatar 3D dans Blender avec des captures de mouvement, puis calcule les images avec Cycles (sans carte graphique).
+# L'avatar, les captures et les scènes viennent du dépôt privé, dossier avatar-blender/.
+# La vidéo est découpée en parties calculées en même temps, puis recollées.
+
+on:
+  push: # essai, retiré avant la fusion
+    branches: [claude/project-thread-243pur]
+  workflow_dispatch:
+    inputs:
+      scene:
+        description: "Nom de la scène (fichier avatar-blender/scenes/<nom>.json du dépôt privé)"
+        required: false
+        default: "essai"
+      parties:
+        description: "Nombre de machines qui se partagent la vidéo"
+        required: false
+        default: "12"
+        type: choice
+        options: ["1", "4", "8", "12", "16"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avatar-blender-${{ inputs.scene || 'essai' }}
+  cancel-in-progress: false
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  SCENE: ${{ inputs.scene || 'essai' }}
+  PARTIES: ${{ inputs.parties || '12' }}
+
+jobs:
+  preparation:
+    name: Vérifier la scène et le mouvement
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      numeros: ${{ steps.liste.outputs.numeros }}
+      images: ${{ steps.mesure.outputs.images }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+          sparse-checkout: avatar-blender
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: avatar-blender/requirements.txt
+      - id: liste
+        run: |
+          [[ "$SCENE" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::nom de scène invalide"; exit 1; }
+          [ -f "prive/avatar-blender/scenes/$SCENE.json" ] || { echo "::error::scène introuvable dans le dépôt privé"; exit 1; }
+          echo "numeros=$(seq 0 $((PARTIES - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
+      - name: Installer Blender
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 >/dev/null
+          pip install --quiet -r avatar-blender/requirements.txt
+      - id: mesure
+        name: Contrôler le mouvement
+        run: |
+          python avatar-blender/scripts/rendre.py prive/avatar-blender "prive/avatar-blender/scenes/$SCENE.json" images --mesure | tee mesure.txt
+          echo "images=$(grep -oE '^[0-9]+ images' mesure.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  rendu:
+    name: Partie ${{ matrix.numero }}
+    needs: preparation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        numero: ${{ fromJSON(needs.preparation.outputs.numeros) }}
+    env:
+      NUMERO: ${{ matrix.numero }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+          sparse-checkout: avatar-blender
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: avatar-blender/requirements.txt
+      - name: Installer Blender
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 >/dev/null
+          pip install --quiet -r avatar-blender/requirements.txt
+      - name: Calculer les images
+        run: python avatar-blender/scripts/rendre.py prive/avatar-blender "prive/avatar-blender/scenes/$SCENE.json" images --partie "$NUMERO" "$PARTIES"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avatar-blender-partie-${{ matrix.numero }}
+          path: images
+          retention-days: 1
+          if-no-files-found: error
+
+  montage:
+    name: Monter et déposer la vidéo
+    needs: [preparation, rendu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGES: ${{ needs.preparation.outputs.images }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: avatar-blender-partie-*
+          path: images
+          merge-multiple: true
+      - name: Assembler et contrôler
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          bash avatar-blender/scripts/montage.sh images "avatar-blender-$SCENE.mp4" "$IMAGES"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avatar-blender-${{ env.SCENE }}
+          path: avatar-blender-${{ env.SCENE }}.mp4
+          retention-days: 14
+          if-no-files-found: error
+      - name: Déposer la vidéo sur MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          if [ -z "$MEGA_EMAIL" ] || [ -z "$MEGA_PASSWORD" ]; then
+            echo "::error::secrets MEGA_EMAIL et MEGA_PASSWORD requis"; exit 1
+          fi
+          curl -fsSL --retry 4 https://rclone.org/install.sh | sudo bash >/dev/null
+          RCLONE_CONFIG_MEGA_PASS=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
+          export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
+          cible="videos/avatar-blender/${SCENE}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          rclone copyto "avatar-blender-$SCENE.mp4" "mega:$cible" --retries 6 --retries-sleep 20s
+          rclone lsf "mega:$cible" >/dev/null
+          echo "Vidéo déposée : $cible"
