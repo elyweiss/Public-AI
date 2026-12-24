@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {add, cro, nor, type Main, type V} from './avatar/corps';
 import {bois, CYAN, bande, halo, lum, Piece, std, type Lieu} from './decor';
 import {alea, clamp, doux, E, toile} from './outils';
-import {bandouliere, ECH, gourde, ruban, majRuban, courbe} from './accessoires';
+import {bandouliere, ECH, gourde, ruban, majRuban, courbe, telephone} from './accessoires';
 import {anneau, ondes, Photo} from './produit';
 /** Centre du poing et axe de la prise, pour une main donnée (sg : 1 droite, -1 gauche). */
 export const prise = (m: Main, sg: number) => { const f = nor(m.f), k = f[0] * m.n[0] + f[1] * m.n[1] + f[2] * m.n[2], n = nor(add(m.n, f, -k)), s0 = cro(f, n), s: V = [s0[0] * sg, s0[1] * sg, s0[2] * sg]; return {c: add(add(m.p, f, 0.135), n, 0.045), f, n, s}; };
@@ -40,37 +40,38 @@ export class Salle extends Piece {
 }
 const CLE: [number, number, number, number, number] = [-2.0, 3.1, 3.2, 0xffeedd, 27], CONTRE: [number, number, number, number, number] = [2.2, 2.7, -1.5, 0xf2f4ff, 22];
 
-/** La gourde posée au sol ; elle bascule et roule au moment `q`. */
-export const parTerre = (q: number): Lieu => {
-	const p = new Salle(1), g = gourde(), piv = new THREE.Group(); p.banc(0.95, -1.15, -0.5); g.scale.setScalar(ECH * 0.95); g.rotation.y = Math.PI - 0.5; const R = 5.3 * ECH * 0.95; piv.add(g); g.position.x = R; p.s.add(piv);
-	return p.fini(CLE, CONTRE, (t) => {
-		// bascule autour du bord gauche du fond, petit rebond, puis elle se balance sur son anse
-		const u = t - q, c = clamp(u / 0.42), a = (Math.PI / 2) * c * c, reb = u > 0.42 ? 0.16 * Math.abs(Math.sin((u - 0.42) * 15)) * Math.exp(-(u - 0.42) * 7) : 0, tr = u < 0 ? 0.03 * Math.sin(t * 20) * clamp((t - q + 0.45) / 0.3) : 0;
-		piv.position.set(0.36 - 0.02 * c, 0, 0.62); piv.rotation.z = a - reb + tr;
-	}, [0.1, 1.1, 0.2]);
+/** Les mains pleines ; `chute` = moment où le téléphone lui échappe (ou null). */
+export const mainsPleines = (chute: number | null): Lieu => {
+	const p = new Salle(1), g = gourde(), tel = telephone(), hal = new THREE.Group(); p.banc(0.75, -1.05, -0.5); for (const o of [g, tel, hal]) p.s.add(o); g.scale.setScalar(ECH * 0.95); tel.scale.setScalar(ECH * 0.95);
+	const serv = std(0xf1eeec, 0.95, 0, {side: THREE.DoubleSide}), ser = ruban([[0, 0, 0], [0, 1, 0], [0, 2, 0]], 0.15, [1, 0, 0], serv, 0.02); void hal;
+	p.s.add(ser);
+	const vis = (m: THREE.Object3D, q: Main, inc: number) => { const {c, f, n} = prise(q, -1); m.position.set(...add(add(c, n, 0.022), f, 0.045)); m.quaternion.setFromEuler(new THREE.Euler(-0.12, 0.12, inc)); };
+	let dep: THREE.Vector3 | null = null;
+	return p.fini(CLE, CONTRE, (t, pose) => {
+		// gourde tenue par l'anse : l'anse (x = -10 cm) est dans le poing
+		const a = prise(pose.d, 1), q = 0.32 + Math.sin(t * 2.1) * 0.03; g.rotation.set(0.05, q, -0.05); const h = new THREE.Vector3(-10.1, 20.2, 0).multiplyScalar(ECH * 0.95).applyEuler(g.rotation); g.position.set(a.c[0] - h.x, a.c[1] - h.y, a.c[2] - h.z);
+		// serviette pendue à l'avant-bras gauche
+		const co: V = [pose.g.p[0] + 0.07, pose.g.p[1] - 0.015, pose.g.p[2] - 0.12]; majRuban(ser, courbe([[co[0], co[1] - 0.36, co[2] + 0.1 + Math.sin(t * 3) * 0.012], [co[0], co[1] - 0.12, co[2] + 0.095], [co[0], co[1] + 0.07, co[2] + 0.045], [co[0], co[1] + 0.07, co[2] - 0.045], [co[0], co[1] - 0.12, co[2] - 0.09], [co[0], co[1] - 0.3, co[2] - 0.1]] as V[]), 0.15, [1, 0, 0], 0.016);
+		if (chute === null || t < chute) { vis(tel, pose.g, -0.1 + (chute !== null ? 0.25 * clamp((t - chute + 0.3) / 0.3) : 0)); dep = null; return; }
+		if (!dep) { vis(tel, pose.g, 0.15); dep = tel.position.clone(); }
+		const D = 0.42, u = t - chute, y0 = dep.y, G = (2 * (y0 - 0.02)) / (D * D); let y: number, r: number;
+		if (u < D) { y = y0 - 0.5 * G * u * u; r = u / D; } else { const w = u - D, b1 = 0.3; y = w < b1 ? 0.02 + 0.55 * w * (1 - w / b1) : w < b1 + 0.16 ? 0.02 + 0.12 * (w - b1) * (1 - (w - b1) / 0.16) : 0.02; r = 1; }
+		const k = doux(clamp(u / (D + 0.3))); tel.position.set(dep.x - 0.12 * k, y, dep.z + 0.2 * k); tel.quaternion.setFromEuler(new THREE.Euler(-Math.PI / 2 * r - (u >= D && u < D + 0.3 ? 0.35 * Math.sin(((u - D) / 0.3) * Math.PI) : 0), 0.0, 0.15 + 0.5 * k));
+	});
 };
 /** Montant des plans produit : la photo est posée juste devant, ses pixels ne changent pas. */
 export const OU: V = [0.17, 1.12, 0.3], HA = 0.66;
-export const montant = (rond?: [number, number, number], pose?: number): Lieu => {
-	const p = new Salle(1), a = new Photo('noire-complete', HA); p.banc(-0.9, -1.2, 0.5); p.montant(OU[0] - 0.03, OU[2]); a.g.position.set(OU[0], OU[1], OU[2] + 0.2); p.s.add(a.g); const r = rond ? [anneau(a, 285, 105, 215, 128), anneau(a, 505, 560, 158, 118)] : [], o = pose === undefined ? null : ondes(a, 330, 480);
-	return p.fini(CLE, CONTRE, (t) => {
-		if (rond) { const [g, q, f] = rond; r[0].trace(t, g, q - 0.12); r[1].trace(t, q, f); }
-		if (o && pose !== undefined) {
-			// elle entre par la droite, flotte, puis l'aimant l'attire d'un coup
-			const e = E.arrive(clamp((t - 0.05) / 0.6)), k = clamp((t - pose + 0.16) / 0.16) ** 2.5, x = 0.85 - 0.73 * e, f = 1 - k, c = t > pose ? 0.012 * Math.sin((t - pose) * 60) * Math.exp(-(t - pose) * 14) : 0;
-			a.g.position.set(OU[0] + (x + 0.02 * Math.sin(t * 3)) * f + c, OU[1] + (0.02 + 0.03 * Math.sin(t * 4)) * f, OU[2] + 0.2 + 0.16 * f); a.g.userData.roulis = (-0.16 + 0.04 * Math.sin(t * 3.4)) * f + c; o(t, pose);
-		}
-	}, [0.1, 1.3, 0.2]);
+export const montant = (rond?: [number, number, number]): Lieu => {
+	const p = new Salle(1), a = new Photo('noire-complete', HA); p.banc(-0.9, -1.2, 0.5); p.montant(OU[0] - 0.03, OU[2]); a.g.position.set(OU[0], OU[1], OU[2] + 0.2); p.s.add(a.g); const r = rond ? [anneau(a, 285, 105, 215, 128), anneau(a, 505, 560, 158, 118)] : [];
+	return p.fini(CLE, CONTRE, (t) => { if (!rond) return; const [g, q, f] = rond; r[0].trace(t, g, q - 0.12); r[1].trace(t, q, f); }, [0.1, 1.3, 0.2]);
 };
-/** Ta photo de la salle, entière et sans retouche, dans un cadre sur pied. */
-export const ecran = (): Lieu => {
-	const p = new Salle(1), a = new Photo('salle', 1.0), x = 0.25, y = 0.9, z = 0.42, c = std(0x1a1b1f, 0.4, 0.3), b = 0.03; p.banc(-0.95, -1.25, 0.5);
-	a.g.position.set(x, y, z); a.g.userData.photo = false; p.s.add(a.g); const w = a.w, h = a.h; p.bloc(w + 2 * b, h + 2 * b, 0.05, c, x, y + h / 2, z - 0.06, 0.012); for (const s of [-1, 1]) p.bloc(0.045, y, 0.045, c, x + s * w * 0.36, y / 2, z - 0.05); p.bloc(w * 0.95, 0.04, 0.34, c, x, 0.02, z - 0.05);
-	return p.fini(CLE, CONTRE, () => {}, [0.1, 1.3, 0.2]);
-};
-export const entrainement = (): Lieu => {
-	const p = new Salle(-1), a = new Photo('noire-complete', 0.6); p.banc(0.02, -0.06, 0); p.montant(0.43, 0.16); a.g.position.set(0.43, 1.02, 0.34); p.s.add(a.g); const h = p.haltere(0, 0, 0);
-	return p.fini(CLE, CONTRE, (_t, pose) => { const a = prise(pose.d, 1); h.position.set(...a.c); oriente(h, a.f, a.s, cro(a.f, a.s)); });
+/** La séance ; la sacoche arrive par la droite et l'aimant la colle au montant au moment `colle`. */
+export const entrainement = (colle: number): Lieu => {
+	const p = new Salle(-1), a = new Photo('noire-complete', 0.6); p.banc(0.02, -0.06, 0); p.montant(0.43, 0.16); a.g.position.set(0.43, 1.02, 0.34); p.s.add(a.g); const h = p.haltere(0, 0, 0), o = ondes(a, 330, 480);
+	return p.fini(CLE, CONTRE, (t, pose) => {
+		const b = prise(pose.d, 1); h.position.set(...b.c); oriente(h, b.f, b.s, cro(b.f, b.s));
+		const f = 1 - clamp((t - colle + 0.32) / 0.32) ** 2.2, c = t > colle ? 0.01 * Math.sin((t - colle) * 60) * Math.exp(-(t - colle) * 14) : 0; a.g.position.set(0.43 + 0.5 * f + c, 1.02 + 0.06 * f, 0.34 + 0.12 * f); a.g.userData.roulis = -0.2 * f + c; o(t, colle);
+	});
 };
 const Y = 0.92, comptoir = () => { const p = new Salle(1); p.banc(0.9, -1.25, -0.4); p.table(1.5, 0.3, 0.88, Y, bois('#d9d4d0', '#a9a29c', 21, 1, 1.2, 0.6), 'plein'); return p; }, TABLE = {y: Y, z: [0.3, 0.88] as [number, number], x: 0.75};
 /** La sacoche complète s'ouvre en deux : l'étui et la pochette. */

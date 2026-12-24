@@ -26,7 +26,7 @@ const SousTitres: React.FC = () => {
 const Fin: React.FC = () => {
 	const t = useCurrentFrame() / FPS, d = phrases[7].mots[5].a, p = at(t, d, 0.35, E.arrive); if (t < d) return null;
 	return <div style={{position: 'absolute', left: 0, right: 0, top: 130, textAlign: 'center', fontFamily: 'Poppins', fontWeight: 700, color: '#fff', opacity: p, transform: `translateY(${(1 - p) * -40}px)`, textShadow: '0 3px 6px rgba(0,0,0,.55), 0 0 26px rgba(0,0,0,.45)'}}>
-		<div style={{fontSize: 88, lineHeight: 1.05}}>Sacoche Nefeeko</div><div style={{display: 'inline-block', marginTop: 18, fontSize: 50, background: '#ffbe00', color: '#17171a', borderRadius: 16, padding: '6px 28px', textShadow: 'none'}}>Magnétique · 2 en 1</div></div>;
+		<div style={{fontSize: 88, lineHeight: 1.05}}>Nefeeko Bag</div><div style={{display: 'inline-block', marginTop: 18, fontSize: 50, background: '#ffbe00', color: '#17171a', borderRadius: 16, padding: '6px 28px', textShadow: 'none'}}>Magnetic · 2-in-1</div></div>;
 };
 /** Le décor 3D n'est construit qu'une fois toutes les photos chargées. */
 const Film: React.FC = () => {

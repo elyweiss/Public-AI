@@ -1,15 +1,14 @@
-/** Les vraies photos de la sacoche : détourées, ou entières pour « salle ». Leurs pixels sont affichés tels quels : ni lumière, ni flou, ni correction de couleur. */
+/** Les vraies photos de la sacoche détourées. Leurs pixels sont affichés tels quels : ni lumière, ni flou, ni correction de couleur. */
 import * as THREE from 'three';
 import noireComplete from './photos/noire-complete.png';
 import noireEtui from './photos/noire-etui.png';
 import noirePochette from './photos/noire-pochette.png';
 import griseEtui from './photos/grise-etui.png';
 import grisePochette from './photos/grise-pochette.png';
-import salle from './photos/salle.jpg';
 import saugeEtui from './photos/sauge-etui.png';
 import saugePochette from './photos/sauge-pochette.png';
 import {at, clamp, doux, H, W} from './outils';
-const FICHIERS = {'noire-complete': noireComplete, 'noire-etui': noireEtui, 'noire-pochette': noirePochette, 'grise-etui': griseEtui, 'grise-pochette': grisePochette, salle, 'sauge-etui': saugeEtui, 'sauge-pochette': saugePochette};
+const FICHIERS = {'noire-complete': noireComplete, 'noire-etui': noireEtui, 'noire-pochette': noirePochette, 'grise-etui': griseEtui, 'grise-pochette': grisePochette, 'sauge-etui': saugeEtui, 'sauge-pochette': saugePochette};
 export type Nom = keyof typeof FICHIERS;
 /** Profondeur du décor, pour qu'une main puisse passer devant la photo. */
 export const PROF = {d: {value: null as THREE.Texture | null}};

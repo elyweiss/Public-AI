@@ -30,7 +30,7 @@ export const gourde = () => {
 };
 export const telephone = () => {
 	const g = new THREE.Group(); g.add(new THREE.Mesh(new RoundedBoxGeometry(7.2, 15, 0.85, 4, 0.42), phy(0xe9ebf0, 0.3, {metalness: 0.3, clearcoat: 0.6})));
-	const e = new THREE.Mesh(new RoundedBoxGeometry(6.7, 14.5, 0.1, 4, 0.05), new THREE.MeshBasicMaterial({map: toile(300, 640, (q) => { const d = q.createLinearGradient(0, 0, 300, 640); d.addColorStop(0, '#3b6cff'); d.addColorStop(1, '#a24bd8'); q.fillStyle = d; q.fillRect(0, 0, 300, 640); q.fillStyle = '#fff'; q.font = '700 76px Poppins'; q.textAlign = 'center'; q.fillText('18:30', 150, 170); q.globalAlpha = 0.75; for (let i = 0; i < 2; i++) { q.beginPath(); q.roundRect(28, 380 + i * 100, 244, 78, 20); q.fill(); } }), color: 0xd0d0d0})); e.position.z = 0.42; g.add(e); return ombre(g);
+	const e = new THREE.Mesh(new RoundedBoxGeometry(6.7, 14.5, 0.1, 4, 0.05), new THREE.MeshBasicMaterial({map: toile(300, 640, (q) => { const d = q.createLinearGradient(0, 0, 300, 640); d.addColorStop(0, '#3b6cff'); d.addColorStop(1, '#a24bd8'); q.fillStyle = d; q.fillRect(0, 0, 300, 640); q.fillStyle = '#fff'; q.font = '700 76px Poppins'; q.textAlign = 'center'; q.fillText('6:30', 150, 170); q.globalAlpha = 0.75; for (let i = 0; i < 2; i++) { q.beginPath(); q.roundRect(28, 380 + i * 100, 244, 78, 20); q.fill(); } }), color: 0xd0d0d0})); e.position.z = 0.42; g.add(e); return ombre(g);
 };
 
 /** Bandoulière autour du buste : une boucle plaquée sur la peau, de l'épaule droite à la hanche gauche. */

@@ -1,4 +1,4 @@
-# Voix (Kokoro, français). Les durées de chaque son sont lues dans le modèle : le minutage des mots est exact.
+# Voix (Kokoro, anglais américain). Les durées de chaque son sont lues dans le modèle : le minutage des mots est exact.
 # usage : python voix.py script.json voix.json voix.wav dossier-du-modele
 import re,json,sys,numpy as np,soundfile as sf,onnx,onnxruntime as ort,os
 from kokoro_onnx import Kokoro
@@ -7,9 +7,9 @@ if not os.path.exists(MOD+'/kd.onnx'):
     m=onnx.load(MOD+'/k.onnx'); m.graph.output.append(onnx.helper.make_empty_tensor_value_info('/encoder/Clip_output_0')); onnx.save(m,MOD+'/kd.onnx')
 k=Kokoro(MOD+'/k.onnx',MOD+'/v.bin'); ses=ort.InferenceSession(MOD+'/kd.onnx')
 S=json.load(open(SCR,encoding='utf-8'))
-voix=k.get_voice_style('ff_siwis'); t=.25; out=[]; tot=np.zeros(24000*80); V=1.0
+voix=k.get_voice_style('am_michael'); t=.25; out=[]; tot=np.zeros(24000*80); V=1.0
 for i,(s,gap) in enumerate(S):
-    p=k.tokenizer.phonemize(s,'fr-fr').strip()
+    p=k.tokenizer.phonemize(s,'en-us').strip()
     ids=k.tokenizer.tokenize(p); assert len(ids)==len(p),(p,len(ids),len(p))
     a,d=ses.run(None,{'tokens':[[0,*ids,0]],'style':np.array(voix[len(ids)],dtype=np.float32).reshape(1,-1),'speed':np.array([V],dtype=np.float32)})
     a=a.squeeze(); d=d.squeeze(); sr=24000; c=np.concatenate([[0],np.cumsum(d)])*len(a)/d.sum()/sr   # c[j+1] = début du son j

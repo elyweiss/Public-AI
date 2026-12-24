@@ -17,26 +17,23 @@ tic=lambda q,D=.05:(np.sin(2*np.pi*q*T(D))*.4+f(r.standard_normal(int(D*S)),[150
 cloche=lambda q,D=1.3:sum(a*np.sin(2*np.pi*q*h*T(D))*np.exp(-T(D)*k) for h,a,k in[(1,.6,4),(2,.25,6),(3.01,.1,9)])
 for i,t in enumerate(c[1:]): put(fx,souffle(.45,500,3200,.6),t-.24,.13); put(fx,coup(52,.5),t,.16)
 bruit=lambda D,a,b,k:f(r.standard_normal(int(D*S)),[a,b],'band')*np.exp(-T(D)*k)
-# 1. la gourde bascule, tombe et rebondit
-ch=m(0,6)-.1
-for t,g in((ch+.42,.4),(ch+.62,.17),(ch+.8,.08)): put(fx,bruit(.12,700,4200,55),t,g,.2); put(fx,coup(105,.18),t,g*.8,.2); put(fx,cloche(930,.5),t,g*.16,.2)
-# 2. la sacoche arrive, puis l'aimant claque sur le métal
-co=m(1,5)+.12; put(fx,souffle(.6,500,2600,.6),c[1]+.02,.08,.5); put(fx,souffle(.2,900,5200,.9),co-.2,.14,.3)
-put(fx,bruit(.09,1800,7000,60),co,.42,.2); put(fx,coup(140,.22),co,.42,.2)
-for q,g in((742,.10),(1873,.05),(3120,.03)): put(fx,cloche(q,.7),co,g,.2)
-for i,q in enumerate([1047,1319,1568]): put(fx,cloche(q),co+.18+i*.08,.045,.2)
-# 4. deux traits jaunes, puis une note
+# 2. le téléphone lui échappe, tombe, rebondit
+ch=m(1,5)-.3; put(fx,souffle(.42,2400,600,.8),ch,.08,.3)
+for t,g in((ch+.42,.42),(ch+.72,.2),(ch+.88,.09)): put(fx,bruit(.12,900,5200,60),t,g,.3); put(fx,coup(130,.15),t,g*.6,.3)
+# 3. la sacoche apparaît
+for i,q in enumerate([1047,1319,1568]): put(fx,cloche(q),c[2]+.2+i*.08,.05,.2)
+# 4. deux traits de feutre jaune, puis une note
 for q,n in((m(3,1),1319),(m(3,4),1568)): put(fx,souffle(.36,1800,5200,.6),q,.12,.1); put(fx,cloche(n,.8),q+.33,.06,.1)
-# 5. la photo de la salle
-put(fx,cloche(1568),m(4,6),.05,.3)
-# 3. haltère : un souffle à chaque montée
-for n in range(2): put(fx,souffle(.5,300,900,.5),c[2]+n*2*np.pi/4.6+.15,.05,-.3)
+# 5. l'aimant claque sur le métal, puis haltère (souffle à chaque montée)
+co=m(4,4)+.05; put(fx,souffle(.3,900,5200,.9),co-.3,.12,.4); put(fx,bruit(.09,1800,7000,60),co,.4,.3); put(fx,coup(140,.22),co,.4,.3)
+for q,g in((742,.10),(1873,.05),(3120,.03)): put(fx,cloche(q,.7),co,g,.3)
+for n in range(3): put(fx,souffle(.5,300,900,.5),c[4]+n*2*np.pi/4.6+.15,.05,-.3)
 # 6. deux pressions qui claquent
 q=m(5,4)
 for e in(0,.07): put(fx,tic(2300,.05),q+e,.42,.2); put(fx,coup(210,.09),q+e,.16,.2)
 put(fx,souffle(.4,700,2600,.4),q+.08,.09,0)
 # 7. les pas et les oiseaux
-for n in range(12):
+for n in range(7):
     t=c[6]+n*.35
     if t<c[7]-.05: put(fx,coup(70,.14),t,.2,(-1)**n*.15); put(fx,bruit(.07,500,2400,60),t,.09,(-1)**n*.15)
 for t,q in((.3,3200),(.42,3700),(1.3,3500),(1.42,3000),(1.54,3600)): put(fx,np.sin(2*np.pi*np.cumsum(q+500*np.sin(2*np.pi*14*T(.09)))/S)*np.sin(np.pi*T(.09)/.09)**2,c[6]+t,.018,.6)
@@ -50,12 +47,12 @@ def nappe(ns,t0,D):
     e=np.clip(t/.35,0,1)*np.clip((D+.6-t)/.6,0,1);put(mu,x*e,t0,.030,-.15);put(mu,np.roll(x*e,400),t0,.026,.35)
 def piano(n,t,g=.07,p=0): D=1.6;q=T(D);put(mu,sum(np.sin(2*np.pi*note(n)*h*q)*a*np.exp(-q*k) for h,a,k in[(1,1,2.6),(2,.35,4),(3,.12,6)])*np.clip(q/.004,0,1),t,g,p)
 basse=lambda n,t,D=.3:put(mu,(np.sin(2*np.pi*note(n)*T(D))+.3*np.sin(4*np.pi*note(n)*T(D)))*np.exp(-T(D)*5)*np.clip(T(D)/.005,0,1),t,.13)
-P=[(0,c[1],[45,57,60,64,67]),(c[1],co,[41,53,57,60,64])]
+P=[(0,c[1],[45,57,60,64,67]),(c[1],c[2],[41,53,57,60,64])]
 for a,b,ns in P:
     nappe(ns,a,b-a);h=ns[2:];k=0;t=a+.02
     while t<b-.1: piano(h[[0,1,2,1][k%4]%len(h)]+12*(k%4==2),t,.05,(-1)**k*.25);k+=1;t+=.42
-# dès que l'aimant se colle : rythme régulier, 120 à la minute, en majeur
-AC=[[48,60,64,67],[43,55,59,62],[45,57,60,64],[41,53,57,60]];b=.5;t=co;k=0
+# dès que la sacoche arrive : rythme régulier, 120 à la minute, en majeur
+AC=[[48,60,64,67],[43,55,59,62],[45,57,60,64],[41,53,57,60]];b=.5;t=c[2];k=0
 while t<fin-.1:
     a=AC[(k//4)%4]
     if k%4==0: nappe(a[1:],t,2.0)
