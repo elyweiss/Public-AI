@@ -6,8 +6,6 @@ name: Pub bonhomme rouge
 # Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
 
 on:
-  push:
-    branches: [claude/pub-bonhomme-rouge]
   workflow_dispatch:
     inputs:
       parties:
