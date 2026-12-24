@@ -86,10 +86,14 @@ const haltere = (g: CanvasRenderingContext2D) => {
 	g.fillStyle = '#9aa1ab'; g.fillRect(-40, 1598, 320, 28); g.strokeRect(-40, 1598, 320, 28); disque(-28, 34, 150, '#2b2f37'); disque(-74, 46, 204, '#1b1e24'); disque(234, 34, 150, '#2b2f37'); disque(268, 46, 204, '#1b1e24');
 	g.strokeStyle = TRAIT; doigts(g, 36, 1562, [92, 98, 98, 92], 42.5); g.restore();
 };
-/** Téléphone au boîtier citron, comme celui de la vraie vidéo. */
-const telephone = (g: CanvasRenderingContext2D) => {
-	paume(g); g.lineWidth = 7; g.strokeStyle = '#3c4a08'; g.beginPath(); g.roundRect(52, 1520, 136, 270, 28); g.fillStyle = '#d7f24a'; g.fill(); g.stroke(); g.beginPath(); g.roundRect(68, 1716, 62, 60, 16); g.fillStyle = '#b9d62f'; g.fill(); g.lineWidth = 4; g.stroke(); g.fillStyle = '#15171b'; for (const [x, y] of [[84, 1732], [114, 1732], [84, 1760]]) { g.beginPath(); g.arc(x, y, 10, 0, 7); g.fill(); }
-	g.strokeStyle = TRAIT; g.fillStyle = PEAU; g.lineWidth = 7; g.beginPath(); g.moveTo(34, 1540); g.lineTo(36, 1588); g.lineTo(206, 1588); g.lineTo(206, 1535); g.fill(); doigts(g, 36, 1560, [84, 96, 98, 90], 42.5); g.fillRect(42, 1530, 158, 38); g.restore();
+/** Bras qui tient le téléphone : un dessin à part (avatar/bras-telephone.png), déjà plié, dans le repère de face.png. */
+const TEL = {x0: -90, y0: 380, x1: 470, y1: 1180, epaule: [225, 700] as P2, coude: [100, 1070] as P2};
+/** Limite entre l'avant-bras (avec la main et le téléphone) et le haut du bras. */
+const PLI: P2[] = [[215, 380], [205, 560], [186, 610], [171, 640], [155, 680], [148, 720], [131, 800], [116, 845], [133, 904], [164, 946], [178, 990], [150, 1100]];
+/** coude : ouverture de l'avant-bras à partir du dessin (positif : la main part vers l'extérieur). */
+const brasTel = (p: P2, b: Bras): P2 => {
+	const y = p[1], l = 6 + 114 * clamp((y - 850) / 150), avant = doux((xCouture(PLI, y) - p[0]) / l + 0.5) * doux((1130 - y) / 200), r = avant ? tourne(p, TEL.coude, -b.coude * avant) : p;
+	return tourne(r, TEL.epaule, b.epaule * doux((xCouture(COUTURE.g, p[1]) - p[0] + Math.max(0, p[1] - 870) * 0.9) / 100));
 };
 
 const grille = (nx: number, ny: number, x0: number, y0: number, x1: number, y1: number) => {
@@ -99,9 +103,9 @@ const grille = (nx: number, ny: number, x0: number, y0: number, x1: number, y1: 
 };
 const matiere = (c: HTMLCanvasElement | HTMLImageElement, r: THREE.WebGLRenderer) => { const t = new THREE.Texture(c); t.premultiplyAlpha = true; t.colorSpace = THREE.NoColorSpace; t.anisotropy = r.capabilities.getMaxAnisotropy(); t.needsUpdate = true; return new THREE.MeshBasicMaterial({map: t, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false}); };
 
-const DESSINS: Record<Exclude<Main, 'poing'>, (g: CanvasRenderingContext2D) => void> = {index: indexPoing, pouce: poucePoing, prise, haltere, telephone};
+const DESSINS: Record<Exclude<Main, 'poing' | 'telephone'>, (g: CanvasRenderingContext2D) => void> = {index: indexPoing, pouce: poucePoing, prise, haltere};
 const VX = 400, VY = 180, VL = 270, VH = 260; // zone du visage redessinée à chaque image
-const construire = (face: HTMLImageElement, images: Record<string, HTMLImageElement>) => {
+const construire = (face: HTMLImageElement, tel: HTMLImageElement, images: Record<string, HTMLImageElement>) => {
 	const r = new THREE.WebGLRenderer({antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true}); r.setPixelRatio(1); r.setSize(W, H); r.outputColorSpace = THREE.LinearSRGBColorSpace; r.setClearColor(0, 0);
 	const s = new THREE.Scene(), cam = new THREE.OrthographicCamera(0, W, 0, -H, -10, 10), tout = new THREE.Group(); s.add(tout); let ordre = 0; // l'ordre des calques : 0 à 9 corps, 10 à 19 bras
 	const pose = (g: THREE.BufferGeometry, m: THREE.Material, dans: THREE.Object3D = tout) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.renderOrder = ordre++; dans.add(o); return o; };
@@ -134,16 +138,18 @@ const construire = (face: HTMLImageElement, images: Record<string, HTMLImageElem
 	const by0 = 500, by1 = 2000, membre = (q: 'g' | 'd') => {
 		const x0 = q === 'g' ? -90 : 700, x1 = q === 'g' ? 470 : LA + 94;
 		const dessin = (main: Bras['main']) => toile((g) => { g.translate(-x0, -by0); g.save(); zone(g, q, 10); g.clip(); g.drawImage(face, 0, 0); g.restore();
-			if (main !== 'poing') { if (q === 'd') { g.translate(LA + 4, 0); g.scale(-1, 1); } DESSINS[main](g); } }, x1 - x0, by1 - by0);
-		const m = grille(26, 90, x0, by0, x1, by1), mats = Object.fromEntries((['poing', 'index', 'pouce', 'prise', 'haltere', 'telephone'] as const).map((n) => [n, matiere(dessin(n), r)])) as Record<Main, THREE.MeshBasicMaterial>, o = pose(m.g, mats.poing);
+			if (main !== 'poing' && main !== 'telephone') { if (q === 'd') { g.translate(LA + 4, 0); g.scale(-1, 1); } DESSINS[main](g); } }, x1 - x0, by1 - by0);
+		const m = grille(26, 90, x0, by0, x1, by1), mats = Object.fromEntries((['poing', 'index', 'pouce', 'prise', 'haltere'] as const).map((n) => [n, matiere(dessin(n), r)])) as Record<Exclude<Main, 'telephone'>, THREE.MeshBasicMaterial>, o = pose(m.g, mats.poing);
 		return {m, mats, o};
 	};
 	const B = {g: membre('g'), d: membre('d')};
+	const mt = grille(140, 200, TEL.x0, TEL.y0, TEL.x1, TEL.y1), telO = pose(mt.g, matiere(toile((g) => { // coupé le long de la couture, comme les autres bras
+		g.scale(2, 2); g.translate(-TEL.x0, -TEL.y0); g.beginPath(); g.moveTo(-90, 300); for (let y = 300; y <= 1180; y += 10) g.lineTo(y > 925 ? 470 : xCouture(COUTURE.g, y) + 10 * clamp((900 - y) / 60), y); g.lineTo(-90, 1180); g.clip(); g.drawImage(tel, TEL.x0, TEL.y0, TEL.x1 - TEL.x0, TEL.y1 - TEL.y0); }, 1120, 1600), r));
 	const reserve: Record<string, THREE.MeshBasicMaterial> = {}, plans = Array.from({length: 5}, () => { const o = pose(new THREE.PlaneGeometry(1, 1), B.g.mats.poing, s); o.visible = false; return o; });
 	return {r, dessiner: (o: Pose) => {
 		tout.position.set(o.x - 585 * o.k, -o.y, 0); tout.scale.setScalar(o.k); const f = (p: P2) => corps(p, o);
 		mc.bouge(f); mv.bouge(f); visage(clamp(o.bouche), clamp(o.clin)); sangleM.visible = o.sangle === 'g'; sangleD.visible = o.sangle === 'd'; if (o.sangle) { ms.bouge(f); msd.bouge(f); }
-		for (const q of ['g', 'd'] as const) { const b = o[q]; B[q].o.material = B[q].mats[b.main]; B[q].m.bouge((p) => f(bras(q, p, b))); }
+		for (const q of ['g', 'd'] as const) { const b = o[q], t = b.main === 'telephone'; B[q].o.visible = !t; if (q === 'g') telO.visible = t; if (b.main === 'telephone') { mt.bouge((p) => corps(brasTel(p, b), {...o, tete: 0})); continue; } B[q].o.material = B[q].mats[b.main]; B[q].m.bouge((p) => f(bras(q, p, b))); }
 		plans.forEach((m, i) => { // photos : posées à plat, sans déformation
 			const c = o.couches?.[i]; m.visible = !!c; if (!c) return; const im = images[c.img]; m.material = reserve[c.img] ??= matiere(im, r); const h = (c.w * im.naturalHeight) / im.naturalWidth, [px, py] = c.pivot ?? [0, 0]; let x = c.x ?? 0, y = c.y ?? 0;
 			if (c.accroche) { const [u, v] = f(c.accroche); x = o.x + (u - 585) * o.k; y = o.y + v * o.k; }
@@ -157,7 +163,7 @@ const charger = (u: string) => new Promise<HTMLImageElement>((ok, non) => { cons
 const IMAGES = ['snap', 'carry', 'pochette', 'gourde'].map((n) => `plans/sac-${n}.png`).concat('plans/table.png', 'plans/ombre.png');
 export const Avatar: React.FC<{pose: Pose}> = ({pose}) => {
 	const hote = React.useRef<HTMLDivElement>(null), [m, setM] = React.useState<ReturnType<typeof construire> | null>(null), [h] = React.useState(() => delayRender('avatar'));
-	React.useEffect(() => { Promise.all([charger('avatar/face.png'), ...IMAGES.map(charger)]).then(([a, ...l]) => { const c = construire(a, Object.fromEntries(l.map((im, i) => [IMAGES[i], im]))); c.r.domElement.style.cssText = `width:${W}px;height:${H}px;display:block`; hote.current?.appendChild(c.r.domElement); setM(c); }); }, []);
+	React.useEffect(() => { Promise.all([charger('avatar/face.png'), charger('avatar/bras-telephone.png'), ...IMAGES.map(charger)]).then(([a, b, ...l]) => { const c = construire(a, b, Object.fromEntries(l.map((im, i) => [IMAGES[i], im]))); c.r.domElement.style.cssText = `width:${W}px;height:${H}px;display:block`; hote.current?.appendChild(c.r.domElement); setM(c); }); }, []);
 	React.useLayoutEffect(() => { if (m) { m.dessiner(pose); continueRender(h); } }, [m, pose, h]);
 	return <div ref={hote} style={{position: 'absolute', inset: 0}} />;
 };

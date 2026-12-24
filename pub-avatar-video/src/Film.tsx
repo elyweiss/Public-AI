@@ -51,9 +51,9 @@ const jeu = (n: number, t: number, D: number, abs: number): Jeu => {
 			const u = t - M(1, 3) + 0.12, c = (1 - Math.cos(u * 2 * Math.PI / 0.95)) / 2, d = 1 - c; // il s'entraîne, la sacoche reste accrochée
 			return {...base, x: 730, y: 520, k: 0.6, tete: 0.03 * (c - d), bascule: 0.012 * (c - d), g: B(0.2, -0.15 - 2.0 * c, 0, 'haltere'), d: B(0.2, -0.15 - 2.0 * d, 0, 'haltere')}; }
 		case 2: { const p = at(t, M(2, 1) - 0.2, 0.4), q = at(t, M(2, 5) - 0.2, 0.45); return {...base, x: 560, tete: etapes(t, [[0, 0], [M(2, 1), 0.06], [M(2, 5), -0.06]]), d: mele(mele(BAS, HAUT, p), BAS, q), g: mele(BAS, MONTRE, q)}; }
-		case 3: { // le téléphone sort de la poche et monte à l'oreille
-			const p = at(t, 0.4, 0.6), b = {...base, x: 842, y: 560, k: 0.64, tete: etapes(t, [[0, -0.08], [M(3, 4), 0.05]], 0.5)};
-			return {...b, g: mele(vise(b, 'g', 470, 965, 1, 2.0, 'telephone'), B(0.42, 2.68 + 0.05 * Math.sin(t * 5), 0.05, 'telephone'), p), d: BAS}; }
+		case 3: { // il montre le téléphone, qu'il vient de prendre dans la poche
+			const p = at(t, 0.05, 0.5), b = {...base, x: 842, y: 560, k: 0.64, tete: etapes(t, [[0, -0.08], [M(3, 4), 0.05]], 0.5)};
+			return {...b, g: B(0.05 * (1 - p), 0.3 * (1 - p) + 0.025 * Math.sin(t * 3.2) * p, 0, 'telephone'), d: BAS}; }
 		case 4: { const p = at(t, 0.15, 0.4); return {...base, tete: etapes(t, [[0, 0], [M(4, 5), 0.07]]), g: mele(BAS, MONTRE, p), d: mele(BAS, OUVERT, at(t, M(4, 5) - 0.1, 0.4))}; }
 		case 5: { // une main tient le porte-gourde, l'autre écarte la pochette
 			const p = at(t, M(5, 3) - 0.15, 0.6), b = {...base, x: 545, y: 350, k: 0.72, tete: etapes(t, [[0, 0.04], [M(5, 3), 0.09], [M(5, 5), -0.02]])}, x = lerp(392, 196, p), y = 1165 - 22 * Math.sin(Math.PI * p);

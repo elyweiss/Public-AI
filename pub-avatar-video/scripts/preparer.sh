@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Voix, musique et bruitages. usage : bash scripts/preparer.sh <dossier privé> <dossier du modèle de voix> <sortie>
+# Musique et bruitages, après la voix. usage : bash scripts/preparer.sh <dossier privé> <sortie> clone <extrait.wav>
+#                                       ou : bash scripts/preparer.sh <dossier privé> <sortie> synthese <dossier du modèle>
 set -euo pipefail
-cd "$(dirname "$0")/.."; mkdir -p "$3"
-python3 scripts/voix.py "$1/script.json" "$3/voix.json" "$3/voix.wav" "$2"
-python3 scripts/son.py "$3/voix.json" "$3/voix.wav" "$3/son.wav"
+cd "$(dirname "$0")/.."; mkdir -p "$2"
+if [ "$3" = clone ]; then "${PYTHON_VOIX:-python3}" scripts/voix_clone.py "$1/script.json" "$1/reglages.json" "$4" "$2/voix.json" "$2/voix.wav"
+else python3 scripts/voix.py "$1/script.json" "$2/voix.json" "$2/voix.wav" "$4"; fi
+python3 scripts/son.py "$2/voix.json" "$2/voix.wav" "$2/son.wav"
