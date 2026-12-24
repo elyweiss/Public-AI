@@ -52,7 +52,7 @@ const SousTitres: React.FC<{t: number}> = ({t}) => {
 // ---------- jeu de l'avatar : place et gestes, plan par plan
 const B = (epaule: number, coude: number, poignet = 0, main: Bras['main'] = 'poing'): Bras => ({epaule, coude, poignet, main});
 const mele = (a: Bras, b: Bras, p: number): Bras => ({epaule: lerp(a.epaule, b.epaule, p), coude: lerp(a.coude, b.coude, p), poignet: lerp(a.poignet, b.poignet, p), main: p > 0.35 ? b.main : a.main});
-const MONTRE = B(0.42, 2.45, 0, 'index'), OUVERT = B(0.34, 0.75), POUCE = B(0.5, -2.05, 0, 'pouce'), BAS = B(0.1, 0.12);
+const MONTRE = B(0.42, 2.45, 0, 'index'), OUVERT = B(0.34, 0.75), POUCE = B(0.42, 2.45, 0, 'pouce'), BAS = B(0.1, 0.12);
 const REPOS_POSE = {g: REPOS, d: REPOS};
 type Jeu = {x: number; y: number; k: number; tete: number; bascule: number; g: Bras; d: Bras} & Partial<Pick<Pose, 'sangle' | 'saut' | 'couches'>>;
 const jeu = (n: number, t: number, abs: number): Jeu => {
@@ -60,13 +60,13 @@ const jeu = (n: number, t: number, abs: number): Jeu => {
 	/** Bras dont la main suit un point de l'écran, le corps étant à la place b. */
 	const vise = (b: Omit<Jeu, 'g' | 'd'>, q: 'g' | 'd', x: number, y: number, sens: 1 | -1, dir: number, main: Bras['main'], bout?: number) => viser(q, [x, y], {...REPOS_POSE, bouche: 0, clin: 0, balance: 0, saut: 0, ...b}, sens, dir, main, bout);
 	switch (n) {
-		case 4: { // il plaque la sacoche sur le montant en métal, puis croise ton regard
+		case 4: { // il plaque la sacoche sur le montant en métal, puis te regarde
 			const p = at(t, 0.05, 0.36, (x) => x * x), b = {...base, x: 868, y: 372, k: 0.68, tete: etapes(t, [[0, -0.08], [M(4, 2), 0.05], [M(4, 3) + 0.5, -0.02]], 0.3)}, x = lerp(330, 196, p), q = at(t, 0.85, 0.4);
-			return {...b, d: mele(BAS, POUCE, at(t, M(4, 3) - 0.05, 0.4)), g: mele(vise(b, 'g', x + 340, 1352, 1, 0.9, 'prise'), B(0, 0.1), q), couches: [{img: 'plans/sac-snap.png', w: 364, x, y: 738 + 5 * Math.sin(Math.PI * clamp((t - 0.41) / 0.12)), rang: 1}]}; }
+			return {...b, d: BAS, g: mele(vise(b, 'g', x + 340, 1352, 1, 0.9, 'prise'), B(0, 0.1), q), couches: [{img: 'plans/sac-snap.png', w: 364, x, y: 738 + 5 * Math.sin(Math.PI * clamp((t - 0.41) / 0.12)), rang: 1}]}; }
 		case 5: {
 			if (t < machine()) return {...base, x: 560, tete: etapes(t, [[0, -0.05], [M(5, 2), 0.05]], 0.3), d: mele(BAS, MONTRE, at(t, 0.05, 0.35)), g: BAS};
 			const u = t - machine(), p = at(u, 0.05, 0.4); return {...base, x: 862, y: 560, k: 0.64, tete: etapes(u, [[0, 0.03], [0.4, -0.07]], 0.35), g: mele(BAS, B(0.22, 2.4, 0, 'index'), p), d: BAS}; }
-		case 6: { const p = at(t, M(6, 0) - 0.05, 0.35), q = at(t, M(6, 3) - 0.2, 0.4); return {...base, x: 560, tete: etapes(t, [[0, 0], [M(6, 0), 0.06], [M(6, 3), -0.06]], 0.35), d: mele(mele(BAS, B(0.62, 2.35, 0, 'index'), p), BAS, q), g: mele(BAS, MONTRE, q)}; }
+		case 6: { const p = at(t, M(6, 0) - 0.05, 0.35), q = at(t, M(6, 3) - 0.2, 0.4); return {...base, x: 560, tete: etapes(t, [[0, 0], [M(6, 0), 0.06], [M(6, 3), -0.06]], 0.35), d: mele(mele(BAS, B(0.62, 2.35, 0, 'index'), p), BAS, q), g: mele(BAS, t < M(6, 4) - 0.1 ? MONTRE : POUCE, q)}; }
 		case 7: { // il s'entraîne, la sacoche reste accrochée
 			const c = (1 - Math.cos(t * 2 * Math.PI / 0.95)) / 2, d = 1 - c;
 			return {...base, x: 730, y: 520, k: 0.6, tete: 0.03 * (c - d), bascule: 0.012 * (c - d), g: B(0.2, -0.15 - 2.0 * c, 0, 'haltere'), d: B(0.2, -0.15 - 2.0 * d, 0, 'haltere')}; }

@@ -6,6 +6,8 @@ name: Pub affaires au sol
 # Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
 
 on:
+  push:
+    branches: [claude/project-thread-jl6qea]
   workflow_dispatch:
     inputs:
       parties:
@@ -14,9 +16,14 @@ on:
         default: "8"
         type: choice
         options: ["1", "2", "4", "6", "8", "12"]
+      reprise:
+        description: "Garder la voix d'un lancement de moins de 7 jours : son numéro, à la fin de son adresse. Vide : nouvelle voix"
+        required: false
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: pub-affaires-au-sol
@@ -25,6 +32,7 @@ concurrency:
 env:
   DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
   PARTIES: ${{ inputs.parties || '8' }}
+  REPRISE: ${{ inputs.reprise || '51636140356' }}
 
 jobs:
   son:
@@ -50,12 +58,22 @@ jobs:
           python-version: "3.12"
       - id: liste
         run: echo "numeros=$(seq 0 $((PARTIES - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
+      - name: Reprendre la voix d'un lancement précédent
+        if: env.REPRISE != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: son
+          path: son
+          run-id: ${{ env.REPRISE }}
+          github-token: ${{ github.token }}
       - name: Installer FFmpeg et les outils de son
+        if: env.REPRISE == ''
         run: |
           # sox est nécessaire à Qwen3-TTS.
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg sox libsox-fmt-all >/dev/null
           python -m pip install --quiet numpy scipy==1.18.1 soundfile==0.14.0
       - name: Récupérer l'extrait de voix sur MEGA
+        if: env.REPRISE == ''
         id: extrait
         env:
           MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
@@ -73,17 +91,20 @@ jobs:
           echo "SOURCE_VOIX=$RUNNER_TEMP/extrait.wav" >> "$GITHUB_ENV"
           echo "modele=$(jq -r .qwen.modele "$reglages")" >> "$GITHUB_OUTPUT"
       - name: Installer Qwen3-TTS
+        if: env.REPRISE == ''
         run: |
           python -m venv "$RUNNER_TEMP/voix"
           "$RUNNER_TEMP/voix/bin/pip" install --quiet torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
           "$RUNNER_TEMP/voix/bin/pip" install --quiet qwen-tts soundfile
           echo "PYTHON_VOIX=$RUNNER_TEMP/voix/bin/python" >> "$GITHUB_ENV"
       - name: Garder le modèle Qwen en cache
+        if: env.REPRISE == ''
         uses: actions/cache@v5
         with:
           path: ${{ env.HF_HOME }}
           key: qwen3-tts-${{ runner.os }}-${{ steps.extrait.outputs.modele }}
       - name: Fabriquer le son
+        if: env.REPRISE == ''
         run: bash pub-affaires-au-sol/scripts/preparer.sh "$GITHUB_WORKSPACE/prive/pub-affaires-au-sol" "$GITHUB_WORKSPACE/son" "$SOURCE_VOIX"
       - uses: actions/upload-artifact@v6
         with:
@@ -91,7 +112,7 @@ jobs:
           path: |
             son/voix.json
             son/son.wav
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
   rendu:

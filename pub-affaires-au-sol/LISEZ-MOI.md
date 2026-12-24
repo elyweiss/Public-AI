@@ -2,6 +2,8 @@
 
 Onglet `Actions` > `Pub affaires au sol` > `Run workflow`. La vidéo arrive sur MEGA dans `videos/pub-affaires-au-sol/`, et en bas de la page du lancement, sous `Artifacts`.
 
+Pour refaire les images sans changer la voix, mettre dans `reprise` le numéro d'un lancement de moins de 7 jours.
+
 Les affaires traînent par terre à la salle, une chaussure écrase le téléphone, puis l'avatar dessiné arrive avec la sacoche. Le style suit la vidéo de référence de `pub-avatar-video`. La voix est clonée à partir de l'extrait rangé sur MEGA.
 
 Tout le contenu est dans le dépôt privé, dossier `pub-affaires-au-sol/` :

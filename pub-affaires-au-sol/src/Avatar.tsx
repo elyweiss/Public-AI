@@ -47,34 +47,33 @@ export const viser = (q: 'g' | 'd', cible: P2, o: Pose, sens: 1 | -1, dir: numbe
 
 const toile = (f: (g: CanvasRenderingContext2D) => void, w = LA, h = HA) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d', {willReadFrequently: false}) as CanvasRenderingContext2D); return c; };
 const TRAIT = '#7d3606', PEAU = '#ffb77d', OMBRE = '#f0955a';
-/** Poing fermé, pouce levé, à la place de la main du dessin (l'avant-bras pointe vers le bas, le pouce vers la droite). */
-const poucePoing = (g: CanvasRenderingContext2D) => {
-	g.save(); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = TRAIT; g.clearRect(0, 1478, 236, 240); g.clearRect(160, 1430, 76, 50); g.clearRect(0, 1442, 62, 40);
-	const paume = () => { g.beginPath(); g.moveTo(66, 1440); g.bezierCurveTo(62, 1480, 34, 1500, 34, 1545); g.lineTo(36, 1640); g.quadraticCurveTo(40, 1668, 72, 1668); g.lineTo(176, 1664); g.quadraticCurveTo(204, 1660, 204, 1632); g.lineTo(206, 1530); g.bezierCurveTo(204, 1490, 176, 1470, 158, 1436); };
-	paume(); g.fillStyle = PEAU; g.fill(); g.lineWidth = 7; g.stroke();
-	// pouce : court et épais, il part du haut du poing
-	g.beginPath(); g.moveTo(176, 1478); g.bezierCurveTo(214, 1484, 250, 1476, 292, 1470); g.bezierCurveTo(330, 1468, 336, 1522, 300, 1530); g.bezierCurveTo(262, 1538, 236, 1546, 200, 1566); g.fillStyle = PEAU; g.fill(); g.stroke();
-	g.fillStyle = PEAU; g.fillRect(150, 1486, 52, 74);
-	// quatre doigts repliés
-	for (let i = 0; i < 4; i++) { const x = 40 + i * 41; g.beginPath(); g.roundRect(x, 1572 - (i === 3 ? 6 : 0), 41, 98 - Math.abs(i - 2) * 5, 19); g.fillStyle = PEAU; g.fill(); g.lineWidth = 6; g.stroke(); g.fillStyle = OMBRE; g.globalAlpha = 0.55; g.fillRect(x + 6, 1588, 7, 58); g.globalAlpha = 1; }
-	g.restore();
+/** Les deux mains levées, tracées d'après avatar/modele-mains.png. Leurs points sont relevés sur cette image (1 pixel = 10 unités),
+    main dressée ; le repère est retourné pour les poser au bout du bras, qui pend sur le dessin. */
+type Trace = [number, number][];
+const LEVEE = 0.42 + 2.45; // épaule + coude du bras levé : à cet angle, la main est droite comme sur l'image
+/** Bout de chaque avant-bras, dans le repère du bras de gauche : milieu, bords, et ce qui reste du dessin (à droite, la montre passe devant la main). */
+const BOUT = {g: {x: 107, y: 1384, bords: [157, 60], efface: [[-60, 1384, 330, 390]]}, d: {x: 128, y: 1430, bords: [176, 82], efface: [[119, 1431, 160, 340], [-60, 1456, 180, 320]]}} as const;
+const mainLevee = (toileBras: CanvasRenderingContext2D, q: 'g' | 'd', poignet: P2, contour: Trace, traits: Trace[], doux_: Trace[]) => {
+	const {x: X, y: Y, bords, efface} = BOUT[q], main = toile(() => {}, 700, 900), g = main.getContext('2d') as CanvasRenderingContext2D; g.translate(200, -1100);
+	const courbe = (l: Trace) => { g.moveTo(l[0][0], l[0][1]); for (let i = 1; i < l.length - 1; i++) { const [x, y] = l[i], n = l[i + 1], fin = i === l.length - 2; g.quadraticCurveTo(x, y, fin ? n[0] : (x + n[0]) / 2, fin ? n[1] : (y + n[1]) / 2); } };
+	g.lineCap = g.lineJoin = 'round';
+	const u = (x: number, y: number): P2 => { const [a, b] = tourne([(x - X) / 0.4929, (y - Y) / 0.4929], [0, 0], LEVEE); return [a + poignet[0], b + poignet[1]]; }, bord = [u(bords[0], Y - 18), ...contour, u(bords[1], Y - 18)]; // le contour repart des deux bords de l'avant-bras
+	g.translate(X, Y); g.rotate(-LEVEE); g.scale(0.4929, 0.4929); g.translate(-poignet[0], -poignet[1]);
+	g.beginPath(); courbe(bord); g.fillStyle = PEAU; g.fill(); g.strokeStyle = TRAIT; g.lineWidth = 14; g.stroke();
+	g.strokeStyle = OMBRE; g.lineWidth = 11; for (const l of doux_) { g.beginPath(); courbe(l); g.stroke(); }
+	g.strokeStyle = '#a0521a'; g.lineWidth = 12; for (const l of traits) { g.beginPath(); courbe(l); g.stroke(); }
+	toileBras.save(); for (const [a, b, c, d] of efface) toileBras.clearRect(a, b, c, d); if (q === 'd') toileBras.globalCompositeOperation = 'destination-over'; toileBras.drawImage(main, -200, 1100); toileBras.restore();
 };
-
-/** Main qui montre : index tendu dans l'axe de l'avant-bras, les autres doigts repliés, le pouce posé dessus. */
-const indexPoing = (g: CanvasRenderingContext2D) => {
-	g.save(); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = TRAIT; g.lineWidth = 7; g.clearRect(0, 1478, 236, 240); g.clearRect(160, 1430, 76, 50); g.clearRect(0, 1442, 62, 40); g.fillStyle = PEAU;
-	// index, tendu
-	g.beginPath(); g.moveTo(150, 1580); g.lineTo(158, 1740); g.bezierCurveTo(160, 1790, 212, 1788, 210, 1738); g.lineTo(208, 1580); g.fill(); g.stroke();
-	g.save(); g.lineWidth = 4; g.globalAlpha = 0.55; g.beginPath(); g.moveTo(166, 1676); g.quadraticCurveTo(182, 1684, 198, 1676); g.stroke(); g.restore();
-	// paume
-	g.beginPath(); g.moveTo(66, 1440); g.bezierCurveTo(62, 1480, 32, 1500, 32, 1545); g.lineTo(34, 1610); g.lineTo(206, 1610); g.lineTo(208, 1540); g.bezierCurveTo(206, 1490, 176, 1470, 158, 1436); g.fill(); g.stroke();
-	g.fillRect(152, 1590, 52, 30);
-	// trois doigts repliés
-	for (let i = 0; i < 3; i++) { const x = 30 + i * 41, h = [84, 96, 100][i]; g.beginPath(); g.roundRect(x, 1560, 41, h, 19); g.fillStyle = PEAU; g.fill(); g.lineWidth = 6; g.stroke(); g.fillStyle = OMBRE; g.globalAlpha = 0.55; g.fillRect(x + 6, 1576, 7, h - 34); g.globalAlpha = 1; }
-	// pouce, replié en travers
-	g.fillStyle = PEAU; g.lineWidth = 7; g.beginPath(); g.moveTo(203, 1520); g.bezierCurveTo(196, 1566, 160, 1594, 112, 1596); g.bezierCurveTo(78, 1596, 76, 1552, 110, 1548); g.bezierCurveTo(142, 1546, 158, 1524, 164, 1492); g.fill(); g.stroke();
-	g.fillRect(168, 1484, 32, 34); g.restore();
-};
+/** Index levé, trois doigts repliés dans la paume, le pouce par-dessus. */
+const indexPoing = (g: CanvasRenderingContext2D, q: 'g' | 'd') => mainLevee(g, q, [235, 720],
+	[[140, 700], [104, 655], [78, 600], [58, 530], [48, 480], [38, 430], [50, 402], [80, 398], [99, 404], [99, 368], [122, 354], [150, 362], [160, 326], [186, 310], [210, 318], [212, 270], [204, 200], [190, 140], [184, 84], [214, 52], [252, 74], [266, 130], [280, 220], [298, 330], [308, 400], [348, 408], [370, 460], [372, 530], [364, 590], [322, 622], [322, 650], [326, 690]],
+	[[[99, 404], [130, 442], [156, 466], [169, 520], [169, 552]], [[150, 362], [190, 382], [204, 430], [212, 465], [228, 478]], [[212, 318], [244, 346], [260, 384], [264, 410]], [[312, 410], [270, 411], [232, 412], [208, 424]], [[254, 470], [270, 482], [290, 490]], [[62, 476], [96, 500], [108, 545], [130, 550], [156, 564], [186, 552], [214, 546], [246, 516], [258, 488]], [[204, 482], [216, 505], [216, 530]]],
+	[[[222, 556], [222, 600], [240, 628]], [[136, 684], [186, 696], [236, 664], [312, 628]]]);
+/** Pouce levé, quatre doigts repliés sur le côté. */
+const poucePoing = (g: CanvasRenderingContext2D, q: 'g' | 'd') => mainLevee(g, q, [175, 720],
+	[[84, 690], [66, 620], [72, 548], [60, 490], [64, 410], [84, 372], [66, 338], [86, 296], [140, 290], [190, 288], [202, 244], [184, 190], [190, 132], [206, 100], [226, 98], [262, 104], [274, 150], [282, 200], [270, 246], [274, 290], [312, 308], [324, 350], [298, 386], [324, 412], [318, 448], [290, 458], [326, 492], [306, 528], [282, 540], [304, 560], [292, 594], [258, 622], [258, 655], [262, 690]],
+	[[[190, 290], [230, 289], [274, 291]], [[156, 360], [176, 374], [225, 370], [275, 370], [299, 387]], [[152, 446], [200, 450], [250, 451], [291, 458]], [[156, 530], [200, 532], [250, 528], [280, 541]], [[180, 604], [220, 603], [264, 605]]],
+	[[[94, 604], [130, 626], [180, 604]], [[90, 650], [145, 690], [200, 680], [250, 642]]]);
 
 const doigts = (g: CanvasRenderingContext2D, x0: number, y: number, l: number[], larg: number) => l.forEach((h, i) => { const x = x0 + i * larg; g.beginPath(); g.roundRect(x, y, larg, h, larg * 0.46); g.fillStyle = PEAU; g.fill(); g.lineWidth = 6; g.stroke(); g.fillStyle = OMBRE; g.globalAlpha = 0.55; g.fillRect(x + 6, y + 18, 7, h - 40); g.globalAlpha = 1; });
 const paume = (g: CanvasRenderingContext2D) => { g.save(); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = TRAIT; g.lineWidth = 7; g.clearRect(0, 1478, 236, 240); g.clearRect(160, 1430, 76, 50); g.clearRect(0, 1442, 62, 40); g.beginPath(); g.moveTo(66, 1440); g.bezierCurveTo(62, 1480, 34, 1500, 34, 1540); g.lineTo(36, 1590); g.lineTo(206, 1590); g.lineTo(206, 1535); g.bezierCurveTo(204, 1490, 176, 1470, 158, 1436); g.fillStyle = PEAU; g.fill(); g.stroke(); };
@@ -103,7 +102,7 @@ const grille = (nx: number, ny: number, x0: number, y0: number, x1: number, y1: 
 };
 const matiere = (c: HTMLCanvasElement | HTMLImageElement, r: THREE.WebGLRenderer) => { const t = new THREE.Texture(c); t.premultiplyAlpha = true; t.colorSpace = THREE.NoColorSpace; t.anisotropy = r.capabilities.getMaxAnisotropy(); t.needsUpdate = true; return new THREE.MeshBasicMaterial({map: t, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false}); };
 
-const DESSINS: Record<Exclude<Main, 'poing' | 'telephone'>, (g: CanvasRenderingContext2D) => void> = {index: indexPoing, pouce: poucePoing, prise, haltere};
+const DESSINS: Record<Exclude<Main, 'poing' | 'telephone'>, (g: CanvasRenderingContext2D, q: 'g' | 'd') => void> = {index: indexPoing, pouce: poucePoing, prise, haltere};
 const VX = 400, VY = 180, VL = 270, VH = 260; // zone du visage redessinée à chaque image
 const construire = (face: HTMLImageElement, tel: HTMLImageElement, images: Record<string, HTMLImageElement>) => {
 	const r = new THREE.WebGLRenderer({antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true}); r.setPixelRatio(1); r.setSize(W, H); r.outputColorSpace = THREE.LinearSRGBColorSpace; r.setClearColor(0, 0);
@@ -138,7 +137,7 @@ const construire = (face: HTMLImageElement, tel: HTMLImageElement, images: Recor
 	const by0 = 500, by1 = 2000, membre = (q: 'g' | 'd') => {
 		const x0 = q === 'g' ? -90 : 700, x1 = q === 'g' ? 470 : LA + 94;
 		const dessin = (main: Bras['main']) => toile((g) => { g.translate(-x0, -by0); g.save(); zone(g, q, 10); g.clip(); g.drawImage(face, 0, 0); g.restore();
-			if (main !== 'poing' && main !== 'telephone') { if (q === 'd') { g.translate(LA + 4, 0); g.scale(-1, 1); } DESSINS[main](g); } }, x1 - x0, by1 - by0);
+			if (main !== 'poing' && main !== 'telephone') { if (q === 'd') { g.translate(LA + 4, 0); g.scale(-1, 1); } DESSINS[main](g, q); } }, x1 - x0, by1 - by0);
 		const m = grille(26, 90, x0, by0, x1, by1), mats = Object.fromEntries((['poing', 'index', 'pouce', 'prise', 'haltere'] as const).map((n) => [n, matiere(dessin(n), r)])) as Record<Exclude<Main, 'telephone'>, THREE.MeshBasicMaterial>, o = pose(m.g, mats.poing);
 		return {m, mats, o};
 	};
@@ -149,7 +148,7 @@ const construire = (face: HTMLImageElement, tel: HTMLImageElement, images: Recor
 	return {r, dessiner: (o: Pose) => {
 		tout.position.set(o.x - 585 * o.k, -o.y, 0); tout.scale.setScalar(o.k); const f = (p: P2) => corps(p, o);
 		mc.bouge(f); mv.bouge(f); visage(clamp(o.bouche), clamp(o.clin)); sangleM.visible = o.sangle === 'g'; sangleD.visible = o.sangle === 'd'; if (o.sangle) { ms.bouge(f); msd.bouge(f); }
-		for (const q of ['g', 'd'] as const) { const b = o[q], t = b.main === 'telephone'; B[q].o.visible = !t; if (q === 'g') telO.visible = t; if (b.main === 'telephone') { mt.bouge((p) => corps(brasTel(p, b), {...o, tete: 0})); continue; } B[q].o.material = B[q].mats[b.main]; B[q].m.bouge((p) => f(bras(q, p, b))); }
+		for (const q of ['g', 'd'] as const) { const b = o[q], t = b.main === 'telephone'; B[q].o.visible = !t; if (q === 'g') telO.visible = t; if (b.main === 'telephone') { mt.bouge((p) => corps(brasTel(p, b), {...o, tete: 0})); continue; } B[q].o.material = B[q].mats[b.main]; B[q].m.bouge((p) => corps(bras(q, p, b), {...o, tete: 0})); /* une main levée ne penche pas avec la tête */ }
 		plans.forEach((m, i) => { // photos : posées à plat, sans déformation
 			const c = o.couches?.[i]; m.visible = !!c; if (!c) return; const im = images[c.img]; m.material = reserve[c.img] ??= matiere(im, r); const h = (c.w * im.naturalHeight) / im.naturalWidth, [px, py] = c.pivot ?? [0, 0]; let x = c.x ?? 0, y = c.y ?? 0;
 			if (c.accroche) { const [u, v] = f(c.accroche); x = o.x + (u - 585) * o.k; y = o.y + v * o.k; }
