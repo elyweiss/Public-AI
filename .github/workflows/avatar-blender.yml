@@ -5,8 +5,6 @@ name: Avatar Blender
 # La vidéo est découpée en parties calculées en même temps, puis recollées.
 
 on:
-  push: # essai, retiré avant la fusion
-    branches: [claude/project-thread-243pur]
   workflow_dispatch:
     inputs:
       scene:

@@ -209,4 +209,5 @@ for o in cordons:
     o.parent = A; m = o.modifiers.new('squelette', 'ARMATURE'); m.object = A; m.use_deform_preserve_volume = True
     m = o.modifiers.new('dessus', 'SHRINKWRAP'); m.target = C; m.wrap_method = 'NEAREST_SURFACEPOINT'; m.wrap_mode = 'OUTSIDE'; m.offset = .0035
 A['centre_tete'] = list(v3(po['tete']))
+bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(dest), compress=True)
