@@ -5,6 +5,9 @@ name: Pub porte-gourde (avatar Yellosco)
 # Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
 
 on:
+  # ESSAI, à retirer avant la fusion
+  push:
+    branches: [claude/project-thread-jl6qea]
   workflow_dispatch:
     inputs:
       parties:
