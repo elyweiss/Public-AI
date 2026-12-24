@@ -5,8 +5,6 @@ name: Pub avatar et vidéo réelle
 # Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
 
 on:
-  push:
-    branches: [claude/project-thread-jl6qea]
   workflow_dispatch:
     inputs:
       parties:
