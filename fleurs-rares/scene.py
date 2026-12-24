@@ -65,7 +65,7 @@ def materiau(nom, canal, brillance, lueur, transparence):
     bord = calcul("MULTIPLY", calcul("POWER", calcul("ABSOLUTE", v, 0), 5.0), 0.3)
     teinte = calcul("ADD", calcul("ADD", calcul("MULTIPLY", s, 0.5), 0.26), calcul("ADD", fibres, bord))
     if canal != 0:
-        teinte = calcul("ADD", 0.6 if canal == 1 else 0.4, 0.0)
+        teinte = calcul("ADD", 0.6 if canal == 1 else 0.55, 0.0)
     # Le champ s'enfonce dans la nuit : la lumière baisse avec la distance.
     recul = calcul("SUBTRACT", noeud("ShaderNodeCameraData").outputs["View Distance"], 8.6)
     teinte = calcul("MULTIPLY", teinte, calcul("POWER", 0.84, calcul("MAXIMUM", recul, 0.0)))
