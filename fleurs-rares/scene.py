@@ -295,7 +295,7 @@ def creer(espece, fmt, graine, echantillons, echelle):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--fleur", required=True, choices=sorted(fleurs.ESPECES))
-    ap.add_argument("--format", default="horizontal", choices=sorted(FORMATS))
+    ap.add_argument("--format", default="vertical", choices=sorted(FORMATS))
     ap.add_argument("--graine", type=int, default=1)
     ap.add_argument("--images", required=True, help="numéros séparés par des virgules, ou debut:fin:pas")
     ap.add_argument("--sortie", required=True)

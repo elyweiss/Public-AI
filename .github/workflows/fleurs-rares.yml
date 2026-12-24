@@ -5,6 +5,9 @@ name: Vidéos fleurs rares
 # un lancement donne autant de vidéos que de couleurs, déposées sur MEGA dans videos/fleurs-rares/.
 
 on:
+  # ESSAI, à retirer avant la fusion
+  push:
+    branches: [claude/project-thread-p6col8]
   workflow_dispatch:
     inputs:
       fleur:
@@ -26,11 +29,11 @@ on:
         default: "bleu, violet, rouge"
         type: string
       format:
-        description: "Format de l'image"
+        description: "Format : vertical (9:16) ou horizontal (16:9)"
         required: true
-        default: horizontal
+        default: vertical
         type: choice
-        options: [horizontal, vertical]
+        options: [vertical, horizontal]
       boucles:
         description: "Nombre de boucles de 5 secondes"
         required: true
@@ -53,7 +56,7 @@ concurrency:
 env:
   PYTHONUNBUFFERED: "1"
   FLEUR: ${{ inputs.fleur || 'pavot-bleu' }}
-  FORMAT: ${{ inputs.format || 'horizontal' }}
+  FORMAT: ${{ inputs.format || 'vertical' }}
   BOUCLES: ${{ inputs.boucles || '3' }}
   VARIATION: ${{ inputs.variation || '1' }}
   EN_COURS: medias/fleurs-rares/en-cours/${{ github.run_id }}
