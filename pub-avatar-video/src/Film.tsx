@@ -30,10 +30,11 @@ const Cercle: React.FC<{x: number; y: number; a: number; b: number; t: number; d
 const Pastille: React.FC<{t: number; d: number; x: number; y: number; c?: string; r?: number; taille?: number; children: React.ReactNode}> = ({t, d, x, y, c = VERT, r = -5, taille = 72, children}) => t < d ? null : <div style={{position: 'absolute', left: x, top: y, background: c, color: c === VERT ? NOIR : '#fff', font: `800 ${taille}px/1.1 Poppins`, padding: '10px 32px', borderRadius: 24, border: `8px solid ${NOIR}`, whiteSpace: 'nowrap', transform: `rotate(${r}deg) scale(${E.rebond((t - d) / 0.7)})`}}>{children}</div>;
 
 // ---------- sous-titres
-const groupes = phrases.flatMap((p, n) => { const r: {n: number; g: Mot[]}[] = [{n, g: []}]; p.mots.forEach((m, i) => { const {g} = r[r.length - 1]; g.push(m); if (i < p.mots.length - 1 && (/[,.?!]$/.test(m.t) || (g.length >= 4 && p.mots.length - i - 1 > 1))) r.push({n, g: []}); }); return r; });
+const groupes = phrases.flatMap((p, n) => { const r: {n: number; g: Mot[]}[] = [{n, g: []}]; p.mots.forEach((m, i) => { const {g} = r[r.length - 1]; g.push(m); if (i < p.mots.length - 1 && (/[.?!]$/.test(m.t) || (m.t.endsWith(',') && p.mots.length - i - 1 > 1) || (g.length >= 4 && p.mots.length - i - 1 > 1))) r.push({n, g: []}); }); return r; });
 const SousTitres: React.FC<{t: number}> = ({t}) => {
 	const i = groupes.findIndex(({g}, k) => t >= g[0].a - 0.05 && t < Math.min((groupes[k + 1]?.g[0].a ?? 1e9) - 0.05, g[g.length - 1].b + 0.6)); if (i < 0) return null;
-	const {g, n} = groupes[i], v = g.reduce((q, m, k) => (t >= m.a - 0.03 ? k : q), 0), p = at(t, g[0].a - 0.05, 0.2, E.arrive);
+	const {g, n} = groupes[i]; if (t >= coupe[n + 1] - 1e-6) return null; // rien ne déborde sur le plan suivant
+	const v = g.reduce((q, m, k) => (t >= m.a - 0.03 ? k : q), 0), p = at(t, g[0].a - 0.05, 0.2, E.arrive);
 	return <div style={{position: 'absolute', left: 40, right: 40, top: n === 6 ? 1085 : 1345, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '10px 4px', opacity: p, transform: `scale(${0.92 + 0.08 * p})`}}>
 		{g.map((m, k) => <span key={k} style={{fontFamily: 'Poppins', fontWeight: 800, fontSize: 70, lineHeight: 1.14, color: k === v ? NOIR : '#fff', padding: '2px 15px 4px', borderRadius: 16, background: k === v ? VERT : 'transparent', WebkitTextStroke: k === v ? undefined : `16px ${NOIR}`, paintOrder: 'stroke fill', whiteSpace: 'nowrap'}}>{m.t}</span>)}
 	</div>;
