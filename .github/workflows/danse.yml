@@ -6,9 +6,6 @@ name: Vidéos danse
 # Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
 
 on:
-  # ESSAI, à retirer avant la fusion
-  push:
-    branches: [claude/project-thread-20f07i]
   workflow_dispatch:
     inputs:
       scripts:
@@ -50,7 +47,6 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: ${{ env.DEPOT_PRIVE }}
-          ref: claude/project-thread-20f07i # ESSAI
           token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: prive
           persist-credentials: false
@@ -204,7 +200,6 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: ${{ env.DEPOT_PRIVE }}
-          ref: claude/project-thread-20f07i # ESSAI
           token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: prive
           persist-credentials: false
