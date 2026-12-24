@@ -1,0 +1,57 @@
+"""Musique et bruitages synthétisés, calés sur les plans. Aucun fichier tiers."""
+import json,os,subprocess,sys,numpy as np,soundfile as sf
+from scipy.signal import butter,sosfilt,fftconvolve
+S=48000; src,voix,out=sys.argv[1:4]; TR=os.path.dirname(os.path.abspath(out)); d=json.load(open(src)); fin=d['fin']; N=int(fin*S); r=np.random.default_rng(3)
+c=[0]+[p['a']-.12 for p in d['phrases'][1:]]; m=lambda p,k:d['phrases'][p]['mots'][k]['a']
+fx=np.zeros((N,2)); mu=np.zeros((N,2)); T=lambda s:np.arange(int(s*S))/S
+f=lambda x,q,k,o=2:sosfilt(butter(o,q,k,fs=S,output='sos'),x)
+def put(b,x,t,g,pan=0):
+    n=max(0,int(t*S)); x=x[:max(0,N-n)]; b[n:n+len(x),0]+=x*g*np.cos((pan+1)*np.pi/4)*1.414; b[n:n+len(x),1]+=x*g*np.sin((pan+1)*np.pi/4)*1.414
+def souffle(D,a,b,p=.55):
+    t=T(D);x=r.standard_normal(len(t));o=0
+    for i in range(17):
+        q=a*(b/a)**(i/16);o=o+f(x,[q*.7,min(q*1.5,20000)],'band',1)*np.clip(1-abs(t/D*16-i),0,1)
+    u=t/D;return o*np.where(u<p,(u/p)**2,((1-u)/(1-p))**1.8)
+coup=lambda q,D=.4:np.sin(2*np.pi*np.cumsum(q*(1+2*np.exp(-T(D)*38)))/S)*np.exp(-T(D)*9)
+tic=lambda q,D=.05:(np.sin(2*np.pi*q*T(D))*.4+f(r.standard_normal(int(D*S)),[1500,6500],'band'))*np.exp(-T(D)*170)
+cloche=lambda q,D=1.3:sum(a*np.sin(2*np.pi*q*h*T(D))*np.exp(-T(D)*k) for h,a,k in[(1,.6,4),(2,.25,6),(3.01,.1,9)])
+for i,t in enumerate(c[1:]): put(fx,souffle(.45,500,3200,.6),t-.24,.13); put(fx,coup(52,.5),t,.16)
+bruit=lambda D,a,b,k:f(r.standard_normal(int(D*S)),[a,b],'band')*np.exp(-T(D)*k)
+claque=lambda t,g:(put(fx,souffle(.3,900,5200,.9),t-.3,g*.3,.2),put(fx,bruit(.09,1800,7000,60),t,g,.2),put(fx,coup(140,.22),t,g,.2),[put(fx,cloche(q,.7),t,g*k,.2) for q,k in((742,.25),(1873,.12),(3120,.07))])
+# 1. le tapis de course, au fond
+for n in range(4): put(fx,coup(74,.13),.15+n*.42,.10,.25); put(fx,bruit(.08,400,2000,50),.15+n*.42,.05,.25)
+# 2. la presse : effort, puis la pile de poids qui se repose
+fonte=lambda t,g:(put(fx,bruit(.12,900,5200,42),t,g,.1),put(fx,coup(96,.25),t,g,.1),[put(fx,cloche(q,.6),t,g*k,.1) for q,k in((412,.3),(1130,.16),(2470,.07))])
+put(fx,souffle(.75,300,1500,.6),c[1]+.05,.09,.1); fonte(c[1]+1.68,.20); put(fx,souffle(.8,300,1500,.6),c[1]+2.85,.09,.1)
+if c[2]-c[1]>4.5: fonte(c[1]+4.42,.18)
+# 3. le relevé de jambes
+for n in range(3):
+    if c[2]+.3+n*1.6<c[3]-.3: put(fx,souffle(.55,250,1500,.5),c[2]+.25+n*1.6,.10,.2)
+# 4 et 5. la gourde, puis le téléphone
+put(fx,cloche(1319),m(3,1),.05); put(fx,souffle(.4,1200,4200,.4),c[4]+.02,.09,-.1); put(fx,tic(1700,.05),m(4,2),.2,-.1)
+# 6. la sacoche tient, puis la question
+claque(c[5]+.32,.34)
+for i,q in enumerate([1047,1319,1568]): put(fx,cloche(q),m(5,4)+i*.06,.05,-.2+.2*i)
+# musique : nappe et piano doux, mineur puis majeur
+note=lambda n:440*2**((n-69)/12)
+def nappe(ns,t0,D):
+    t=T(D+.6);x=sum(np.sin(2*np.pi*note(n)*k*t+r.random()*6)*.5**k for n in ns for k in(1,2,3))
+    e=np.clip(t/.35,0,1)*np.clip((D+.6-t)/.6,0,1);put(mu,x*e,t0,.030,-.15);put(mu,np.roll(x*e,400),t0,.026,.35)
+def piano(n,t,g=.07,p=0): D=1.6;q=T(D);put(mu,sum(np.sin(2*np.pi*note(n)*h*q)*a*np.exp(-q*k) for h,a,k in[(1,1,2.6),(2,.35,4),(3,.12,6)])*np.clip(q/.004,0,1),t,g,p)
+basse=lambda n,t,D=.3:put(mu,(np.sin(2*np.pi*note(n)*T(D))+.3*np.sin(4*np.pi*note(n)*T(D)))*np.exp(-T(D)*5)*np.clip(T(D)/.005,0,1),t,.13)
+# rythme régulier dès la première image, 120 à la minute, en majeur
+AC=[[48,60,64,67],[43,55,59,62],[45,57,60,64],[41,53,57,60]];b=.5;t=.0;k=0
+while t<fin-.1:
+    a=AC[(k//4)%4]
+    if k%4==0: nappe(a[1:],t,2.0)
+    put(mu,coup(50,.32),t,.26);basse(a[0]-12 if a[0]>45 else a[0],t);basse(a[0],t+b*.75,.2)
+    if k%2: put(mu,bruit(.13,1100,6500,32),t,.10)
+    for q in(0,.25): put(mu,bruit(.04,6500,14000,110),t+q,.05,.3)
+    for q,n in((0,1),(.25,2),(.375,3)): piano(a[n]+12,t+q,.045,(-1)**n*.3)
+    t+=b;k+=1
+ir=r.standard_normal((int(1.4*S),2))*np.exp(-T(1.4)*4.5)[:,None];ir/=np.sqrt((ir**2).sum(0))
+for b,g in((fx,.16),(mu,.3)): b+=np.stack([fftconvolve(b[:,k],ir[:,k])[:N] for k in(0,1)],1)*g
+sf.write(TR+'/fx.wav',fx,S,subtype='FLOAT');sf.write(TR+'/mu.wav',mu,S,subtype='FLOAT')
+g=(f"[0:a]loudnorm=I=-16:TP=-2:LRA=11,aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{fin},asplit[v][k];[2:a]volume=1.0,afade=t=out:st={fin-1.3}:d=1.3[m];"
+   f"[m][k]sidechaincompress=threshold=0.03:ratio=5:attack=15:release=300[mb];[1:a]volume=.9[f];[v][f][mb]amix=3:duration=first:normalize=0,alimiter=limit=.9:level=false,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000")
+subprocess.run(['ffmpeg','-v','error','-y','-i',voix,'-i',TR+'/fx.wav','-i',TR+'/mu.wav','-filter_complex',g,'-t',str(fin),out],check=True)
