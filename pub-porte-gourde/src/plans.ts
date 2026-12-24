@@ -7,7 +7,7 @@ import {choix, deuxEnUn, entrainement, mainsPleines, montant, OU, parc} from './
 export type Cam = {p: V; c: V; fov: number};
 export type Plan = {a: number; b: number; lieu: () => Lieu; cravate: boolean; net?: V; jeu: (t: number, T: number) => {pose: Pose; e: Expr}; cam: (p: number) => Cam; camT?: (t: number) => Cam; boite: [V, V]};
 const S = Math.sin, cam = (a: Cam, b: Cam) => (p: number): Cam => ({p: mix3(a.p, b.p, p), c: mix3(a.c, b.c, p), fov: lerp(a.fov, b.fov, p)});
-const main = (p: V, f: V, n: V, c: Main['c'], pouce: V, coude: V): Main => ({p, f: nor(f), n: nor(n), c, pouce, coude});
+const main = (p: V, f: V, n: V, c: Main['c'], pouce: V, coude: V, bout?: V): Main => ({p, f: nor(f), n: nor(n), c, pouce, coude, ...(bout ? {bout} : {})});
 const cligne = (e: Expr, t: number, ...q: number[]): Expr => { let k = 1; for (const x of q) k = Math.min(k, Math.abs(t - x) < 0.1 ? Math.abs(t - x) / 0.1 : 1); return k < 1 ? {...e, oeil: e.oeil * k} : e; };
 const suite = (t: number, e0: Expr, ...q: [number, Expr][]) => q.reduce((v, [a, e]) => (t > a ? melExpr(v, e, at(t, a, 0.28, E.arrive)) : v), e0);
 const assis = (y = 0): Pick<Pose, 'pieds' | 'genoux'> => ({pieds: [[-0.17, y, 0.36], [0.18, y, 0.42]], genoux: [0, 0.35, 1]});
@@ -22,7 +22,7 @@ type Mots = (phrase: number, mot: number) => number;
 export const faire = (fin: number, coupes: number[], m: Mots): Plan[] => {
 	const c = [0, ...coupes, fin], mo = (p: number, k: number) => m(p, k) - c[p];
 	const TIENT_G = (dy: number): Main => main([-0.38, 1.13 + dy, 0.24], [0.62, 0.08, 0.8], [0.8, 0, -0.62], [0.8, 0.82, 0.84, 0.86], [0.3, 0.75, 0.6], [-1, -0.7, -0.3]);
-	const TIENT_T = (dy: number): Main => main([0.37, 1.14 + dy, 0.33], [0.05, 1, 0.1], [-0.12, -0.1, 1], [0.3, 0.32, 0.34, 0.36], [0.9, 0.5, 0.45], [1, -0.7, 0]);
+	const TIENT_T = (dy: number): Main => main([0.37, 1.14 + dy, 0.33], [0.05, 1, 0.1], [-0.12, -0.1, 1], [0.02, 0.02, 0.03, 0.04], [0.4, 0.35, 0.85], [1, -0.7, 0], [-0.7, 0.55, 0.45]);
 	const chute = mo(1, 5) - 0.3;
 	const RAVI = (t: number): Expr => suite(t, EXPR.content, [0.25, EXPR.ravi]);
 	return [
@@ -32,8 +32,8 @@ export const faire = (fin: number, coupes: number[], m: Mots): Plan[] => {
 				return {pose: {hanche: [0, 0.84, 0], buste: [0, 1.44 + r, 0.03], tourne: 0.04 * S(t * 2.1), ...debout(), tete: [0, 1.87 + r - 0.012 * ja, 0.08], rot: [0.12 * (k + j) - 0.1 * ja, -0.4 * k + 0.4 * j - 0.4 * ja, 0.06 * k - 0.07 * j + 0.08 * ja], d: TIENT_G(r + 0.02 * S(t * 2.6)), g: TIENT_T(r + 0.02 * S(t * 2.6 + 1.6))}, e: cligne(suite(t, EXPR.content, [0.3, vers(EXPR.pensif, -0.08, -0.05)], [1.15, vers(EXPR.pensif, 0.08, -0.05)], [1.75, EXPR.triste]), t, 1.1, 2.3)}; },
 			cam: cam({p: [0.35, 1.5, 4.15], c: [0, 1.2, 0], fov: 36}, {p: [0.15, 1.52, 3.55], c: [0, 1.28, 0], fov: 36})},
 		// 2. le téléphone tombe
-		{a: c[1], b: c[2], lieu: () => mainsPleines(chute), cravate: false, boite: [[-0.78, -0.03, -0.35], [0.78, 1.75, 0.95]],
-			jeu: (t) => { const u = t - chute, l = at(u, -0.05, 0.16), sui = at(u, 0.05, 0.4), sou = at(u, 0.95, 0.5, doux), r = S(t * 2) * 0.004 + 0.03 * Math.exp(-(((u - 0.1) / 0.12) ** 2)) - 0.025 * sou, rate = at(u, 0.02, 0.2) - at(u, 0.4, 0.5);
+		{a: c[1], b: c[2], lieu: () => mainsPleines(chute, TIENT_T(S(chute * 2) * 0.004 + 0.03 * Math.exp(-((0.1 / 0.12) ** 2)))), cravate: false, boite: [[-0.78, -0.03, -0.35], [0.78, 1.75, 0.95]],
+			jeu: (t) => { const u = t - chute, l = at(u, 0.14, 0.18), sui = at(u, 0.05, 0.4), sou = at(u, 0.95, 0.5, doux), r = S(t * 2) * 0.004 + 0.03 * Math.exp(-(((u - 0.1) / 0.12) ** 2)) - 0.025 * sou, rate = at(u, 0.18, 0.2) - at(u, 0.4, 0.5);
 				const vide = main([0.4 + 0.03 * rate, 1.12 + r - 0.12 * rate - 0.1 * sou, 0.4 + 0.08 * rate], [0.05, 0.75, 0.75], [-0.3, 0.6, 0.6], [0.12, 0.1, 0.12, 0.16], [1, 0.4, 0.1], [1, -0.7, 0]);
 				return {pose: {hanche: [0, 0.84 + r * 0.4, 0], buste: [0.01 * sui, 1.44 + r, 0.04 + 0.03 * sui], tourne: -0.1 * sui, ...debout(), tete: [0.02 * sui, 1.87 + r, 0.09 + 0.05 * sui], rot: [0.3 * sui, 0.3 * sui, -0.05 * sui - 0.05 * sou], d: TIENT_G(r), g: mixMain(TIENT_T(r), vide, l)}, e: suite(t, EXPR.pensif, [chute, vers(SURPRIS, 0.06, -0.06)], [chute + 0.95, vers(EXPR.soupir, 0.03, -0.06)])}; },
 			cam: cam({p: [-0.3, 1.75, 4.55], c: [0.02, 1.02, 0.1], fov: 36}, {p: [-0.2, 1.72, 4.25], c: [0.04, 1.02, 0.1], fov: 36})},

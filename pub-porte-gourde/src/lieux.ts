@@ -40,23 +40,23 @@ export class Salle extends Piece {
 }
 const CLE: [number, number, number, number, number] = [-2.0, 3.1, 3.2, 0xffeedd, 27], CONTRE: [number, number, number, number, number] = [2.2, 2.7, -1.5, 0xf2f4ff, 22];
 
-/** Les mains pleines ; `chute` = moment où le téléphone lui échappe (ou null). */
-export const mainsPleines = (chute: number | null): Lieu => {
+/** Les mains pleines ; `chute` = moment où le téléphone lui échappe (ou null), `lache` = la main à cet instant. */
+export const mainsPleines = (chute: number | null, lache?: Main): Lieu => {
 	const p = new Salle(1), g = gourde(), tel = telephone(), hal = new THREE.Group(); p.banc(0.75, -1.05, -0.5); for (const o of [g, tel, hal]) p.s.add(o); g.scale.setScalar(ECH * 0.95); tel.scale.setScalar(ECH * 0.95);
 	const serv = std(0xf1eeec, 0.95, 0, {side: THREE.DoubleSide}), ser = ruban([[0, 0, 0], [0, 1, 0], [0, 2, 0]], 0.15, [1, 0, 0], serv, 0.02); void hal;
 	p.s.add(ser);
-	const vis = (m: THREE.Object3D, q: Main, inc: number) => { const {c, f, n} = prise(q, -1); m.position.set(...add(add(c, n, 0.022), f, 0.045)); m.quaternion.setFromEuler(new THREE.Euler(-0.12, 0.12, inc)); };
-	let dep: THREE.Vector3 | null = null;
+	/** Téléphone à plat devant la paume et les doigts, tenu au bord par le pouce : rien ne le traverse. */
+	const vis = (q: Main, inc: number) => { const {f, n, s} = prise(q, -1), x = cro(f, n); tel.position.set(...add(add(add(q.p, f, 0.15), n, 0.0605), s, -0.043)); oriente(tel, x, f, n); tel.rotateZ(inc); };
 	return p.fini(CLE, CONTRE, (t, pose) => {
 		// gourde tenue par l'anse : l'anse (x = -10 cm) est dans le poing
 		const a = prise(pose.d, 1), q = 0.32 + Math.sin(t * 2.1) * 0.03; g.rotation.set(0.05, q, -0.05); const h = new THREE.Vector3(-10.1, 20.2, 0).multiplyScalar(ECH * 0.95).applyEuler(g.rotation); g.position.set(a.c[0] - h.x, a.c[1] - h.y, a.c[2] - h.z);
 		// serviette pendue à l'avant-bras gauche
 		const co: V = [pose.g.p[0] + 0.07, pose.g.p[1] - 0.015, pose.g.p[2] - 0.12]; majRuban(ser, courbe([[co[0], co[1] - 0.36, co[2] + 0.1 + Math.sin(t * 3) * 0.012], [co[0], co[1] - 0.12, co[2] + 0.095], [co[0], co[1] + 0.07, co[2] + 0.045], [co[0], co[1] + 0.07, co[2] - 0.045], [co[0], co[1] - 0.12, co[2] - 0.09], [co[0], co[1] - 0.3, co[2] - 0.1]] as V[]), 0.15, [1, 0, 0], 0.016);
-		if (chute === null || t < chute) { vis(tel, pose.g, -0.1 + (chute !== null ? 0.25 * clamp((t - chute + 0.3) / 0.3) : 0)); dep = null; return; }
-		if (!dep) { vis(tel, pose.g, 0.15); dep = tel.position.clone(); }
+		if (chute === null || !lache || t < chute) { vis(pose.g, chute !== null ? 0.08 * clamp((t - chute + 0.2) / 0.2) : 0); return; }
+		vis(lache, 0.08); const dep = tel.position.clone(), q0 = tel.quaternion.clone();
 		const D = 0.42, u = t - chute, y0 = dep.y, G = (2 * (y0 - 0.02)) / (D * D); let y: number, r: number;
-		if (u < D) { y = y0 - 0.5 * G * u * u; r = u / D; } else { const w = u - D, b1 = 0.3; y = w < b1 ? 0.02 + 0.55 * w * (1 - w / b1) : w < b1 + 0.16 ? 0.02 + 0.12 * (w - b1) * (1 - (w - b1) / 0.16) : 0.02; r = 1; }
-		const k = doux(clamp(u / (D + 0.3))); tel.position.set(dep.x - 0.12 * k, y, dep.z + 0.2 * k); tel.quaternion.setFromEuler(new THREE.Euler(-Math.PI / 2 * r - (u >= D && u < D + 0.3 ? 0.35 * Math.sin(((u - D) / 0.3) * Math.PI) : 0), 0.0, 0.15 + 0.5 * k));
+		if (u < D) { y = y0 - 0.5 * G * u * u; r = (u / D) ** 2; } else { const w = u - D, b1 = 0.3; y = w < b1 ? 0.02 + 0.55 * w * (1 - w / b1) : w < b1 + 0.16 ? 0.02 + 0.12 * (w - b1) * (1 - (w - b1) / 0.16) : 0.02; r = 1; }
+		const k = doux(clamp(u / (D + 0.3))); tel.position.set(dep.x - 0.12 * k, y, dep.z + 0.2 * k + 0.05 * clamp(u / 0.15)); tel.quaternion.setFromEuler(new THREE.Euler(-Math.PI / 2 * r - (u >= D && u < D + 0.3 ? 0.35 * Math.sin(((u - D) / 0.3) * Math.PI) : 0), 0.0, 0.08 + 0.57 * k)); if (u < 0.2) tel.quaternion.slerpQuaternions(q0, tel.quaternion.clone(), u / 0.2);
 	});
 };
 /** Montant des plans produit : la photo est posée juste devant, ses pixels ne changent pas. */

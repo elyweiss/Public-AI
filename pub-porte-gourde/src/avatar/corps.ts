@@ -15,14 +15,14 @@ export const cro = (a: V, b: V): V => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - 
 export const mix3 = (a: V, b: V, p: number): V => [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p, a[2] + (b[2] - a[2]) * p];
 
 /** Main : poignet, direction des doigts, direction de la paume, pliure des 4 doigts (index en premier), pouce. */
-export type Main = {p: V; f: V; n: V; c: [number, number, number, number]; pouce: V /* repère côté, doigts, paume */; coude: V};
+export type Main = {p: V; f: V; n: V; c: [number, number, number, number]; pouce: V /* repère côté, doigts, paume */; coude: V; bout?: V /* direction du bout du pouce, même repère ; par défaut dans le prolongement */};
 export type Pose = {
 	hanche: V; buste: V /* milieu des épaules */; tourne: number /* rotation des épaules */;
 	pieds: [V, V]; genoux: V; orteils?: [V, V];
 	tete: V /* centre */; rot: V /* tangage, lacet, roulis */;
 	d: Main; g: Main; // droite du bonhomme (à gauche à l'écran), gauche
 };
-export const mixMain = (a: Main, b: Main, p: number): Main => ({p: mix3(a.p, b.p, p), f: nor(mix3(a.f, b.f, p)), n: nor(mix3(a.n, b.n, p)), c: a.c.map((x, i) => x + (b.c[i] - x) * p) as Main['c'], pouce: mix3(a.pouce, b.pouce, p), coude: mix3(a.coude, b.coude, p)});
+export const mixMain = (a: Main, b: Main, p: number): Main => ({p: mix3(a.p, b.p, p), f: nor(mix3(a.f, b.f, p)), n: nor(mix3(a.n, b.n, p)), c: a.c.map((x, i) => x + (b.c[i] - x) * p) as Main['c'], pouce: mix3(a.pouce, b.pouce, p), coude: mix3(a.coude, b.coude, p), ...(a.bout || b.bout ? {bout: mix3(a.bout ?? a.pouce, b.bout ?? b.pouce, p)} : {})});
 
 export const TETE = 0.255;
 // un os : ax ay az bx by bz ra rb
@@ -116,7 +116,7 @@ export class Corps {
 			const a = add(k, dir(ec, Math.cos(t1), Math.sin(t1)), 0.058 * lon[i] * al), b = add(a, dir(ec * 0.6, Math.cos(t2), Math.sin(t2)), 0.052 * lon[i] * al);
 			doigts.push(os(k, a, 0.0305, 0.029), os(a, b, 0.029, 0.026));
 		}
-		const pb = L(0.04, 0.042, 0.018), pd = nor(dir(...m.pouce)), pm = add(pb, pd, 0.062), pe = add(pm, nor(add(pd, dir(0.12, 0.1, 0))), 0.055);
+		const pb = L(0.04, 0.042, 0.018), pd = nor(dir(...m.pouce)), pm = add(pb, pd, 0.062), pe = add(pm, m.bout ? nor(dir(...m.bout)) : nor(add(pd, dir(0.12, 0.1, 0))), 0.055);
 		doigts.push(os(pb, pm, 0.037, 0.032), os(pm, pe, 0.032, 0.0285));
 		return {haut: os(e, co, 0.09, 0.076), bas: os(co, m.p, 0.076, 0.056), paume: [os(L(0.012, 0.015, 0), L(0.03, 0.105, 0), 0.048, 0.043), os(L(-0.012, 0.015, 0), L(-0.028, 0.1, 0), 0.048, 0.043)], doigts, c: L(0, 0.1, 0.02), m: m.p};
 	}
