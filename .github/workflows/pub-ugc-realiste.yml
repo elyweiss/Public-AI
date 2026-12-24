@@ -1,0 +1,208 @@
+name: Pub UGC réaliste
+
+# Pub du sac magnétique gris avec les vraies photos du produit, filmées comme à la main, et la voix clonée. Ni avatar ni acteur.
+# Le texte, les photos et les images des objets viennent du dépôt privé, dossier pub-ugc-realiste/.
+# La vidéo est découpée en parties rendues en même temps, puis recollées.
+# Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
+
+on:
+  workflow_dispatch:
+    inputs:
+      parties:
+        description: "Nombre de machines qui se partagent la vidéo"
+        required: false
+        default: "8"
+        type: choice
+        options: ["1", "2", "4", "6", "8", "12"]
+      reprise:
+        description: "Garder la voix d'un lancement de moins de 7 jours : son numéro, à la fin de son adresse. Vide : nouvelle voix"
+        required: false
+        default: ""
+  push: # essai sur la branche, à retirer
+    branches: [claude/project-thread-qa5sl3]
+    paths: [.github/workflows/pub-ugc-realiste.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pub-ugc-realiste
+  cancel-in-progress: false
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  PARTIES: ${{ inputs.parties || '8' }}
+  REPRISE: ${{ inputs.reprise }}
+
+jobs:
+  son:
+    name: Voix, musique et bruitages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+    outputs:
+      numeros: ${{ steps.liste.outputs.numeros }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - id: liste
+        run: echo "numeros=$(seq 0 $((PARTIES - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
+      - name: Reprendre la voix d'un lancement précédent
+        if: env.REPRISE != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: son
+          path: son
+          run-id: ${{ env.REPRISE }}
+          github-token: ${{ github.token }}
+      - name: Installer FFmpeg et les outils de son
+        if: env.REPRISE == ''
+        run: |
+          # sox est nécessaire à Qwen3-TTS.
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg sox libsox-fmt-all >/dev/null
+          python -m pip install --quiet numpy scipy==1.18.1 soundfile==0.14.0
+      - name: Récupérer l'extrait de voix sur MEGA
+        if: env.REPRISE == ''
+        id: extrait
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          if [ -z "$MEGA_EMAIL" ] || [ -z "$MEGA_PASSWORD" ]; then
+            echo "::error::secrets MEGA_EMAIL et MEGA_PASSWORD requis"; exit 1
+          fi
+          curl -fsSL --retry 4 https://rclone.org/install.sh | sudo bash >/dev/null
+          RCLONE_CONFIG_MEGA_PASS=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
+          export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
+          reglages=prive/pub-ugc-realiste/reglages.json
+          rclone copyto "mega:$(jq -r .qwen.extrait "$reglages")" "$RUNNER_TEMP/extrait.wav" --retries 6 --retries-sleep 20s
+          echo "SOURCE_VOIX=$RUNNER_TEMP/extrait.wav" >> "$GITHUB_ENV"
+          echo "modele=$(jq -r .qwen.modele "$reglages")" >> "$GITHUB_OUTPUT"
+      - name: Installer Qwen3-TTS
+        if: env.REPRISE == ''
+        run: |
+          python -m venv "$RUNNER_TEMP/voix"
+          "$RUNNER_TEMP/voix/bin/pip" install --quiet torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          "$RUNNER_TEMP/voix/bin/pip" install --quiet qwen-tts soundfile
+          echo "PYTHON_VOIX=$RUNNER_TEMP/voix/bin/python" >> "$GITHUB_ENV"
+      - name: Garder le modèle Qwen en cache
+        if: env.REPRISE == ''
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.HF_HOME }}
+          key: qwen3-tts-${{ runner.os }}-${{ steps.extrait.outputs.modele }}
+      - name: Fabriquer le son
+        if: env.REPRISE == ''
+        run: bash pub-ugc-realiste/scripts/preparer.sh "$GITHUB_WORKSPACE/prive/pub-ugc-realiste" "$GITHUB_WORKSPACE/son" "$SOURCE_VOIX"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: son
+          path: |
+            son/voix.json
+            son/son.wav
+          retention-days: 7
+          if-no-files-found: error
+
+  rendu:
+    name: Partie ${{ matrix.numero }}
+    needs: son
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        numero: ${{ fromJSON(needs.son.outputs.numeros) }}
+    env:
+      NUMERO: ${{ matrix.numero }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: pub-ugc-realiste/package-lock.json
+      - uses: actions/download-artifact@v7
+        with:
+          name: son
+          path: son
+      - name: Installer FFmpeg, Remotion et son navigateur
+        working-directory: pub-ugc-realiste
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          npm ci --no-audit --no-fund
+          npx remotion browser ensure --chrome-mode=headless-shell
+      - name: Rendre les images
+        run: |
+          mkdir -p parties pub-ugc-realiste/public
+          cp -r prive/pub-ugc-realiste/{photos,objets} pub-ugc-realiste/public/
+          cp son/voix.json pub-ugc-realiste/src/
+          bash pub-ugc-realiste/scripts/partie.sh "$NUMERO" "$PARTIES" "$GITHUB_WORKSPACE/parties/partie-$(printf %02d "$NUMERO").mp4"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: partie-${{ matrix.numero }}
+          path: parties
+          retention-days: 1
+          if-no-files-found: error
+
+  montage:
+    name: Monter et déposer la vidéo
+    needs: rendu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: son
+          path: son
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: partie-*
+          path: parties
+          merge-multiple: true
+      - name: Coller les parties, ajouter le son et contrôler
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          bash pub-ugc-realiste/scripts/montage.sh parties son pub-ugc-realiste.mp4
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pub-ugc-realiste
+          path: pub-ugc-realiste.mp4
+          retention-days: 14
+          if-no-files-found: error
+      - name: Déposer la vidéo sur MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          if [ -z "$MEGA_EMAIL" ] || [ -z "$MEGA_PASSWORD" ]; then
+            echo "::error::secrets MEGA_EMAIL et MEGA_PASSWORD requis"; exit 1
+          fi
+          curl -fsSL --retry 4 https://rclone.org/install.sh | sudo bash >/dev/null
+          RCLONE_CONFIG_MEGA_PASS=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
+          export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
+          cible="videos/pub-ugc-realiste/pub-ugc-realiste_$(date -u +%Y%m%d-%H%M%S).mp4"
+          rclone copyto pub-ugc-realiste.mp4 "mega:$cible" --retries 6 --retries-sleep 20s
+          rclone lsf "mega:$cible" >/dev/null
+          echo "Vidéo déposée : $cible"
