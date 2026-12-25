@@ -10,17 +10,13 @@ on:
         description: "Scènes à fabriquer, séparées par des espaces"
         required: false
         default: "marche-hd salut-hd"
-  # Essai sur la branche, à retirer avant l'installation.
-  push:
-    branches: [claude/project-thread-243pur]
-    paths: [.github/workflows/avatar-ia.yml, avatar-ia/**]
 
 permissions:
   contents: read
 
 concurrency:
   group: avatar-ia-${{ github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
@@ -36,7 +32,7 @@ jobs:
     steps:
       - id: liste
         env:
-          SCENES: ${{ inputs.scenes || 'salut-hd' }}
+          SCENES: ${{ inputs.scenes }}
         run: |
           [[ "$SCENES" =~ ^[a-z0-9\ -]+$ ]] || { echo "::error::noms de scènes invalides"; exit 1; }
           echo "scenes=$(jq -cn --arg s "$SCENES" '$s | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
@@ -94,6 +90,7 @@ jobs:
         run: |
           chmod +x moteur/sd-cli
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install --quiet --break-system-packages numpy opencv-python-headless
           # De la mémoire en plus, sur le disque, pour les pics.
           sudo fallocate -l 8G /swap-ia && sudo chmod 600 /swap-ia && sudo mkswap /swap-ia >/dev/null && sudo swapon /swap-ia
           mkdir -p modeles && cd modeles
@@ -106,21 +103,6 @@ jobs:
           ls -l; free -h; lscpu | grep 'Model name'; df -h . | tail -1
       - name: Animer la photo
         run: bash avatar-ia/fabriquer.sh prive/avatar-ia "$SCENE" moteur/sd-cli modeles sortie
-      # Essai : copie privée de la vidéo pour la contrôler, à retirer avant l'installation.
-      - name: Garder une copie de contrôle dans le dépôt privé
-        if: github.event_name == 'push'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
-        run: |
-          for f in "sortie/$SCENE.mp4"; do
-            jq -n --rawfile c <(base64 -w0 "$f") --arg b "$GITHUB_REF_NAME" --arg m "Avatar IA : essai $(basename "$f")" \
-              '{message:$m,branch:$b,content:$c}' > envoi.json
-            for i in 1 2 3 4 5; do
-              gh api -X PUT "repos/$DEPOT_PRIVE/contents/avatar-ia/essais/$GITHUB_RUN_ID-$(basename "$f")" --input envoi.json --silent && break
-              sleep $((i * 7))
-            done
-          done
       - uses: actions/upload-artifact@v6
         if: always()
         with:

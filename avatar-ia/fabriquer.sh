@@ -19,7 +19,7 @@ lancer() { # programme.dgl, puis les réglages
   [ "$code" = 0 ] || { echo "::error::$programme a échoué (code $code)"; exit 1; }
 }
 encoder() { # fichier brut, vidéo
-  ffmpeg -v error -y -i "$1" -c:v libx264 -crf 16 -preset slow -pix_fmt yuv420p -movflags +faststart "$2"
+  python3 -W ignore "$ici/stabiliser.py" "$1" "$2"
   rm -f "$1"
   local n; n=$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 "$2")
   echo "$(basename "$2") : $n images"
