@@ -1,6 +1,6 @@
 """Anime l'avatar dans Blender et calcule les images avec Cycles.
 
-    python rendre.py <dossier privé> <scene.json> <sortie> [--partie i n] [--images 10,50] [--echelle 50] [--rayons 16] [--blend fichier]
+    python rendre.py <dossier privé> <scene.json> <sortie> [--partie i n] [--images 10,50] [--echelle 50] [--rayons 16] [--blend fichier] [--tissu dossier] [--tissu-seul]
 """
 import argparse, json, math, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -13,14 +13,15 @@ a = argparse.ArgumentParser()
 a.add_argument('prive'); a.add_argument('scene'); a.add_argument('sortie')
 a.add_argument('--partie', nargs=2, type=int, default=(0, 1)); a.add_argument('--images'); a.add_argument('--echelle', type=int, default=100)
 a.add_argument('--rayons', type=int); a.add_argument('--blend'); a.add_argument('--mesure', action='store_true')
+a.add_argument('--tissu', help='dossier des plis simulés : lus s\'ils existent, calculés sinon'); a.add_argument('--tissu-seul', action='store_true')
 a = a.parse_args()
 S = json.load(open(a.scene)); FPS = 30
 bpy.ops.wm.open_mainfile(filepath=os.path.abspath(os.path.join(a.prive, 'modele', S.get('avatar', 'avatar') + '.blend')))
-sc = bpy.context.scene; A = bpy.data.objects['squelette']; os_ = A.data.bones
+sc = bpy.context.scene; A = bpy.data.objects['squelette']; os_ = A.data.bones; REEL = bool(A.get('realiste'))  # homme réaliste : visage en clés de forme, vêtements simulés
 
 # ---- mouvement
 T = {b.name: np.array(b.head_local) for b in os_}
-sq = {'tete_os': T, 'dir': {b.name: np.array((b.tail_local - b.head_local).normalized()) for b in os_}, 'longueur': {}, 'cheville': T['piedG'][2], 'ecart_pieds': .03, 'centre_tete': np.array(A['centre_tete']), 'r_torse': A.get('r_torse', .285), 'r_tete': A.get('r_tete', .37)}
+sq = {'tete_os': T, 'dir': {b.name: np.array((b.tail_local - b.head_local).normalized()) for b in os_}, 'longueur': {}, 'cheville': T['piedG'][2], 'ecart_pieds': A.get('ecart_pieds', .03), 'centre_tete': np.array(A['centre_tete']), 'r_torse': A.get('r_torse', .285), 'r_tete': A.get('r_tete', .37), 'epaule': A.get('epaule', .65), 'tombant': A.get('tombant', 0)}
 for o, f in (('cuisse', 'mollet'), ('mollet', 'pied'), ('bras', 'avant'), ('avant', 'main')): sq['longueur'][o] = float(np.linalg.norm(T[f + 'G'] - T[o + 'G']))
 cap = mv.enchainer(S['plans'], os.path.join(a.prive, 'mouvements'), sq, FPS)
 P, R = mv.poser(cap, sq); NB = cap.n
@@ -70,8 +71,10 @@ for s, sg in (('G', 1), ('D', -1)):
     d = lambda n: np.array(os_[n].tail_local - os_[n].head_local)
     travers = np.array(os_['doigt0a' + s].head_local - os_['doigt3a' + s].head_local)
     for k in range(5):
-        for q, f in (('a', .85), ('b', 1.0)):
-            n = f'doigt{k}{q}{s}'; ax = travers if k < 4 else np.cross(d('main' + s), travers) * sg
+        for q, f in (('a', .85), ('b', 1.0), ('c', .7)):
+            n = f'doigt{k}{q}{s}'
+            if n not in os_: continue
+            ax = travers if k < 4 else np.cross(d('main' + s), travers) * sg
             if k < 4:
                 paume = np.cross(travers, d('main' + s)) * sg; paume = paume if paume[2] < 0 else -paume; ax = np.cross(d(n), paume)
             else:
@@ -122,7 +125,7 @@ ck = S['camera']; cp, cv, cf = suivi([[k[0], k[1]] for k in ck]), suivi([[k[0], 
 c.dof.use_dof = True; c.dof.aperture_fstop = D.get('ouverture', 2.8)
 cam.rotation_mode = 'QUATERNION'
 for i in range(NB):
-    cam.location = cp[i]; cam.rotation_quaternion = (Vector(cv[i]) - Vector(cp[i])).to_track_quat('-Z', 'Y'); c.lens = cf[i]; c.dof.focus_distance = float(np.linalg.norm(P['tete'][i] + [0, 0, .25] - cp[i])) - .2
+    cam.location = cp[i]; cam.rotation_quaternion = (Vector(cv[i]) - Vector(cp[i])).to_track_quat('-Z', 'Y'); c.lens = cf[i]; c.dof.focus_distance = float(np.linalg.norm(P['tete'][i] + [0, 0, .06 if REEL else .25] - cp[i])) - (.11 if REEL else .2)
     cam.keyframe_insert('location', frame=i); cam.keyframe_insert('rotation_quaternion', frame=i); c.keyframe_insert('lens', frame=i); c.dof.keyframe_insert('focus_distance', frame=i)
 
 # ---- rendu
@@ -132,7 +135,10 @@ y.max_bounces, y.diffuse_bounces, y.glossy_bounces, y.transmission_bounces, y.tr
 r.use_persistent_data = True; r.use_motion_blur = S.get('flou', True); r.motion_blur_shutter = .4
 sc.view_settings.view_transform = 'Khronos PBR Neutral'; sc.view_settings.exposure = D.get('exposition', -.75)
 r.image_settings.file_format = 'JPEG'; r.image_settings.quality = 96
-vis = next(x for x in bpy.data.materials['tete'].node_tree.nodes if x.name == 'visage')
+if REEL:
+    from homme import animer_visage, habiller
+    animer_visage(NB, FPS, expr, bouche, cl)
+else: vis = next(x for x in bpy.data.materials['tete'].node_tree.nodes if x.name == 'visage')
 
 if a.mesure:
     # glissement des pieds posés et hauteur des chevilles
@@ -140,8 +146,11 @@ if a.mesure:
         p = P['pied' + s]; pose = p[:, 2] < sq['cheville'] + .012; v = np.r_[np.linalg.norm(np.diff(p[:, :2], axis=0), axis=1), 0] * FPS * 100
         print(f'pied {s} : posé {pose.mean():.0%}, glisse {np.median(v[pose]):.1f} cm/s (médiane), plus bas {100 * (p[:, 2].min() - sq["cheville"]):.1f} cm')
     print(f'{NB} images, {NB / FPS:.1f} s'); sys.exit()
+if REEL:
+    habiller(sc, A, min(NB, max(int(x) for x in a.images.split(',')) + 3) if a.images else NB, a.tissu)
+if a.tissu_seul: sys.exit()
 if a.blend: bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(a.blend), compress=True)
 i, n = a.partie; L = [int(x) for x in a.images.split(',')] if a.images else list(range(NB * i // n, NB * (i + 1) // n))
 os.makedirs(a.sortie, exist_ok=True)
 for k in L:
-    t = time.time(); vis.image = bpy.data.images[visage(k)]; sc.frame_set(k); r.filepath = os.path.abspath(os.path.join(a.sortie, f'{k:05d}.jpg')); bpy.ops.render.render(write_still=True); print(f'image {k} : {time.time() - t:.1f} s', flush=True)
+    t = time.time(); None if REEL else setattr(vis, 'image', bpy.data.images[visage(k)]); sc.frame_set(k); r.filepath = os.path.abspath(os.path.join(a.sortie, f'{k:05d}.jpg')); bpy.ops.render.render(write_still=True); print(f'image {k} : {time.time() - t:.1f} s', flush=True)

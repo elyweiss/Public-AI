@@ -8,6 +8,7 @@ Dans le dépôt privé, dossier `avatar-blender/` :
 - `scenes/<nom>.json` : ce que fait l'avatar. Pour une nouvelle vidéo, copier `essai.json` sous un autre nom et lancer le workflow avec ce nom.
 - `modele/avatar.blend` : l'avatar Yellosco avec son squelette. S'ouvre dans Blender.
 - `modele/avatar-muscle.blend` : le même en version musclée, t-shirt rouge avec le logo. Une scène choisit son avatar avec `"avatar": "avatar-muscle"` ; exemple : `scenes/muscle.json`.
+- `modele/avatar-homme.blend` : l'homme réaliste (visage d'après photos, cheveux bouclés, lunettes, t-shirt et jogging Yellosco). Exemple : `scenes/homme.json`. Ses vêtements sont simulés avant le rendu (`scripts/tissu.py`), environ 3 minutes de plus.
 - `mouvements/*.npz` : les captures.
 
 ## Une scène
@@ -36,5 +37,10 @@ Source : Carnegie Mellon University Motion Capture Database, http://mocap.cs.cmu
 version préparée par DeepMind dans `dm_control`. Pour en ajouter : `preparation/extraire.py`.
 
 Pour changer la musculature, le logo ou les couleurs de l'avatar musclé : `preparation/corps_muscle.py`, puis `construire.py`.
+
+L'homme réaliste se refabrique depuis le dossier privé `avatar-blender/preparation-homme/` : `python construire_homme.py ../modele/avatar-homme.blend`
+(scripts dans `preparation/homme/`). Corps, peau et chaussures : MakeHuman, CC0, via le paquet npm `ara3d-data`. Muscles et proportions en haut de
+`construire_homme.py`, t-shirt et logo dans `habits.py`, cheveux et lunettes dans `tete.py`.
+Pour refaire le visage d'après d'autres photos : `corps.py`, `tete_neutre.py`, `reperes.py`, `ajuste.py`, puis `peau.py`.
 
 `preparation/` contient ce qui a servi à fabriquer l'avatar ; le workflow ne s'en sert pas.

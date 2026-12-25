@@ -68,6 +68,16 @@ jobs:
         run: |
           python avatar-blender/scripts/rendre.py prive/avatar-blender "prive/avatar-blender/scenes/$SCENE.json" images --mesure | tee mesure.txt
           echo "images=$(grep -oE '^[0-9]+ images' mesure.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Calculer les plis des vêtements (avatar réaliste)
+        run: |
+          mkdir -p tissu && date > tissu/calcule.txt
+          python avatar-blender/scripts/rendre.py prive/avatar-blender "prive/avatar-blender/scenes/$SCENE.json" images --tissu tissu --tissu-seul
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avatar-blender-tissu
+          path: tissu
+          retention-days: 1
+          if-no-files-found: error
 
   rendu:
     name: Partie ${{ matrix.numero }}
@@ -99,8 +109,12 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 >/dev/null
           pip install --quiet -r avatar-blender/requirements.txt
+      - uses: actions/download-artifact@v7
+        with:
+          name: avatar-blender-tissu
+          path: tissu
       - name: Calculer les images
-        run: python avatar-blender/scripts/rendre.py prive/avatar-blender "prive/avatar-blender/scenes/$SCENE.json" images --partie "$NUMERO" "$PARTIES"
+        run: python avatar-blender/scripts/rendre.py prive/avatar-blender "prive/avatar-blender/scenes/$SCENE.json" images --partie "$NUMERO" "$PARTIES" --tissu tissu
       - uses: actions/upload-artifact@v6
         with:
           name: avatar-blender-partie-${{ matrix.numero }}
