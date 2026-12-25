@@ -9,7 +9,7 @@ on:
       scenes:
         description: "Scènes à fabriquer, séparées par des espaces"
         required: false
-        default: "marche salut"
+        default: "marche-hd salut-hd"
   # Essai sur la branche, à retirer avant l'installation.
   push:
     branches: [claude/project-thread-243pur]
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: avatar-ia-${{ github.ref_name }}-etapes
+  group: avatar-ia-${{ github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -36,7 +36,7 @@ jobs:
     steps:
       - id: liste
         env:
-          SCENES: ${{ inputs.scenes || 'essai-court' }}
+          SCENES: ${{ inputs.scenes || 'salut-hd' }}
         run: |
           [[ "$SCENES" =~ ^[a-z0-9\ -]+$ ]] || { echo "::error::noms de scènes invalides"; exit 1; }
           echo "scenes=$(jq -cn --arg s "$SCENES" '$s | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
@@ -105,24 +105,7 @@ jobs:
           prendre petit-vae.safetensors https://github.com/madebyollin/taehv/raw/refs/heads/main/safetensors/taew2_2.safetensors
           ls -l; free -h; lscpu | grep 'Model name'; df -h . | tail -1
       - name: Animer la photo
-        run: bash avatar-ia/fabriquer.sh prive/avatar-ia "$SCENE" moteur/sd-cli modeles sortie mouvement
-      # Essai : copie privée de la vidéo pour la contrôler, à retirer avant l'installation.
-      - name: Garder l'aperçu, copie de contrôle dans le dépôt privé
-        if: github.event_name == 'push'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
-        run: |
-          for f in "sortie/$SCENE-apercu.mp4"; do
-            jq -n --rawfile c <(base64 -w0 "$f") --arg b "$GITHUB_REF_NAME" --arg m "Avatar IA : essai $(basename "$f")" \
-              '{message:$m,branch:$b,content:$c}' > envoi.json
-            for i in 1 2 3 4 5; do
-              gh api -X PUT "repos/$DEPOT_PRIVE/contents/avatar-ia/essais/$GITHUB_RUN_ID-$(basename "$f")" --input envoi.json --silent && break
-              sleep $((i * 7))
-            done
-          done
-      - name: Passer en qualité complète
-        run: bash avatar-ia/fabriquer.sh prive/avatar-ia "$SCENE" moteur/sd-cli modeles sortie complet
+        run: bash avatar-ia/fabriquer.sh prive/avatar-ia "$SCENE" moteur/sd-cli modeles sortie
       # Essai : copie privée de la vidéo pour la contrôler, à retirer avant l'installation.
       - name: Garder une copie de contrôle dans le dépôt privé
         if: github.event_name == 'push'
