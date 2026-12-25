@@ -38,6 +38,10 @@ PLACES_PEND = {
     "vertical": [(-0.2, -0.4, 9.0, 1.05), (0.72, -0.12, 9.6, 1.0), (-0.85, 0.05, 10.2, 0.95), (0.25, 0.25, 11.0, 0.95)],
 }
 
+# Ambiance « solo » : une seule fleur presque avalée par la nuit, éclairée d'un côté.
+PLACES_SOLO = {"horizontal": [(0.0, 0.1, 9.0, 1.1)], "vertical": [(0.0, 0.08, 9.0, 1.1)]}
+PLACES_SOLO_PEND = {"horizontal": [(0.0, -0.45, 9.0, 1.0)], "vertical": [(0.0, -0.25, 9.0, 1.05)]}
+
 
 def materiau(nom, canal, brillance, lueur, transparence):
     mat = bpy.data.materials.new(nom)
@@ -156,13 +160,15 @@ def bpy_euler(direction):
     return Vector(direction).to_track_quat("-Z", "Y").to_euler()
 
 
-def creer(espece, fmt, graine, qualite, echantillons, echelle):
+def creer(espece, fmt, graine, qualite, echantillons, echelle, ambiance="champ"):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
     r = np.random.default_rng(graine)
     info = fleurs.ESPECES[espece]
     pend = info.get("pend", False)
+    solo = ambiance == "solo"
+    places = (PLACES_SOLO_PEND if pend else PLACES_SOLO) if solo else (PLACES_PEND if pend else PLACES)
     agrandir, rayons = QUALITES[qualite]
     largeur, hauteur = (agrandir * x for x in FORMATS[fmt])
 
@@ -221,14 +227,14 @@ def creer(espece, fmt, graine, qualite, echantillons, echelle):
             cle.slider_min, cle.slider_max = -1, 1
             animer(cle, "value", force * (np.sin(tour + ph - dec) + 0.35 * np.sin(2 * tour + ph)), -1)
 
-    for i, (xs, ys, dist, taille) in enumerate((PLACES_PEND if pend else PLACES)[fmt]):
+    for i, (xs, ys, dist, taille) in enumerate(places[fmt]):
         d = fleurs.construire(espece, graine * 100 + i, 1.8 if agrandir > 1 else 1.0)
         o, ph = poser(maillage(f"vedette{i}", d, mats), xs + r.uniform(-0.04, 0.04), ys + r.uniform(-0.03, 0.03), dist, taille, True)
         souplesse(o, d, ph)
 
     # Le champ derrière : quelques modèles répétés, placés selon l'image.
     modeles = [maillage(f"modele{i}", fleurs.construire(espece, graine * 100 + 50 + i), mats) for i in range(4)]
-    nombre = 26 if pend else 64
+    nombre = 0 if solo else 26 if pend else 64
     for i in range(nombre):
         f = (i + 0.5) / nombre
         dist = 9.6 + 10 * f + r.uniform(-0.4, 0.4)
@@ -238,7 +244,7 @@ def creer(espece, fmt, graine, qualite, echantillons, echelle):
 
     # Pétales qui tombent : chacun parcourt toute la hauteur en une ou deux boucles.
     chutes = [maillage(f"chute{i}", fleurs.petale_seul(espece, graine * 10 + i), [petale]) for i in range(5)]
-    for i in range(26):
+    for i in range(8 if solo else 26):
         dist = [4.6, 6.2, 7.5, 8.6, 10.0, 12.0][i % 6] * r.uniform(0.93, 1.07)
         haut = demi_h * dist + 0.7
         x0 = r.uniform(-1.0, 1.0) * demi_l * dist
@@ -263,7 +269,7 @@ def creer(espece, fmt, graine, qualite, echantillons, echelle):
     m = fleurs.Maillage(0)
     m.boule(np.zeros(3), 1.0, allonge=1.0)
     point = maillage("point", m.fini(), [lueur, lueur, lueur])
-    for i in range(46):
+    for i in range(10 if solo else 46):
         dist = r.uniform(6.5, 12)
         x0, z0 = r.uniform(-1, 1) * demi_l * dist, CAMERA[2] + r.uniform(-0.95, 0.75) * demi_h * dist
         ph = r.uniform(0, 6.28, 3)
@@ -276,9 +282,13 @@ def creer(espece, fmt, graine, qualite, echantillons, echelle):
         animer(o, "scale", (np.sin(np.pi * age) ** 1.5 * r.uniform(0.008, 0.02) + 1e-5)[:, None] * np.ones(3), -1)
 
     # Lumière : un contre-jour de lune qui traverse les pétales, peu de lumière devant.
-    lampe("lune", (-3.5, 7, 9.5), (0, 0, 2.6), 3.5, 1500)
-    lampe("contre", (6, 5, 5.5), (0.5, 0, 2.4), 2.5, 520)
-    lampe("devant", (-4.5, -9.5, 6.0), (0, 0, 2.4), 4.0, 190)
+    if solo:
+        lampe("cote", (-5.5, 1.2, 4.6), (0, 0, 3.0), 1.6, 1150)
+        lampe("bord", (2.5, 6, 6.0), (0, 0, 3.0), 2.0, 60)
+    else:
+        lampe("lune", (-3.5, 7, 9.5), (0, 0, 2.6), 3.5, 1500)
+        lampe("contre", (6, 5, 5.5), (0.5, 0, 2.4), 2.5, 520)
+        lampe("devant", (-4.5, -9.5, 6.0), (0, 0, 2.4), 4.0, 190)
     monde = bpy.data.worlds.new("nuit")
     sc.world = monde
     monde.use_nodes = True
@@ -316,6 +326,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--fleur", required=True, choices=sorted(fleurs.ESPECES))
     ap.add_argument("--format", default="vertical", choices=sorted(FORMATS))
+    ap.add_argument("--ambiance", default="champ", choices=["champ", "solo"])
     ap.add_argument("--graine", type=int, default=1)
     ap.add_argument("--images", required=True, help="numéros séparés par des virgules, ou debut:fin:pas")
     ap.add_argument("--sortie", required=True)
@@ -328,7 +339,7 @@ def main():
         numeros = range(debut, fin, pas)
     else:
         numeros = [int(x) for x in a.images.split(",")]
-    sc = creer(a.fleur, a.format, a.graine, a.qualite, a.echantillons, a.echelle)
+    sc = creer(a.fleur, a.format, a.graine, a.qualite, a.echantillons, a.echelle, a.ambiance)
     for i in numeros:
         fichier = Path(a.sortie).resolve() / f"brut-{i:04d}.png"
         if fichier.is_file():

@@ -5,9 +5,6 @@ name: Vidéos fleurs rares
 # un lancement donne autant de vidéos que de couleurs, déposées sur MEGA dans videos/fleurs-rares/.
 
 on:
-  # ESSAI, à retirer avant la fusion
-  push:
-    branches: [claude/project-thread-p6col8]
   workflow_dispatch:
     inputs:
       fleur:
@@ -29,6 +26,12 @@ on:
         required: true
         default: "galaxie, crepuscule, neon"
         type: string
+      ambiance:
+        description: "Ambiance : champ de fleurs, ou solo (une seule fleur, fond presque noir)"
+        required: true
+        default: champ
+        type: choice
+        options: [champ, solo]
       format:
         description: "Format : vertical (9:16) ou horizontal (16:9)"
         required: true
@@ -63,6 +66,7 @@ concurrency:
 env:
   PYTHONUNBUFFERED: "1"
   FORMAT: ${{ inputs.format || 'vertical' }}
+  AMBIANCE: ${{ inputs.ambiance || 'champ' }}
   QUALITE: ${{ inputs.qualite || '4k' }}
   BOUCLES: ${{ inputs.boucles || '3' }}
   EN_COURS: medias/fleurs-rares/en-cours/${{ github.run_id }}
@@ -80,7 +84,7 @@ jobs:
       - name: Contrôler les choix
         id: regie
         env:
-          FLEUR: ${{ inputs.fleur || 'pavot-bleu' }}
+          FLEUR: ${{ inputs.fleur }}
           COULEURS: ${{ inputs.couleurs || 'bleu, violet, rouge' }}
           VARIATION: ${{ inputs.variation || '1' }}
         run: python3 fleurs-rares/regie.py
@@ -128,7 +132,7 @@ jobs:
           python -m pip install --quiet bpy==5.3.1 opencv-python-headless
           bash fleurs-rares/mega.sh
       - name: Calculer les images
-        run: python fleurs-rares/scene.py --fleur "$FLEUR" --format "$FORMAT" --qualite "$QUALITE" --graine "$VARIATION" --images "$IMAGES" --sortie brut
+        run: python fleurs-rares/scene.py --fleur "$FLEUR" --format "$FORMAT" --qualite "$QUALITE" --ambiance "$AMBIANCE" --graine "$VARIATION" --images "$IMAGES" --sortie brut
       - name: Peindre chaque couleur
         run: python fleurs-rares/couleurs.py --brut brut --couleurs "$COULEURS" --sortie parties
       # Les artifacts d'un dépôt public sont téléchargeables par tous : les images passent par MEGA.
@@ -166,7 +170,7 @@ jobs:
           ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate:format=duration,size,bit_rate -of compact final.mp4
       - name: Déposer la vidéo finie sur MEGA, horodatée
         run: |
-          cible="videos/fleurs-rares/${FLEUR}_${COULEUR}_${FORMAT}_${QUALITE}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          cible="videos/fleurs-rares/${FLEUR}_${COULEUR}_${AMBIANCE}_${FORMAT}_${QUALITE}_$(date -u +%Y%m%d-%H%M%S).mp4"
           rclone copyto final.mp4 "mega:$cible"
           rclone lsf "mega:$cible" >/dev/null
           echo "Vidéo déposée : $cible" | tee -a "$GITHUB_STEP_SUMMARY"
