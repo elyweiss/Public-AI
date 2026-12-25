@@ -20,7 +20,7 @@ sc = bpy.context.scene; A = bpy.data.objects['squelette']; os_ = A.data.bones
 
 # ---- mouvement
 T = {b.name: np.array(b.head_local) for b in os_}
-sq = {'tete_os': T, 'dir': {b.name: np.array((b.tail_local - b.head_local).normalized()) for b in os_}, 'longueur': {}, 'cheville': T['piedG'][2], 'ecart_pieds': .03, 'centre_tete': np.array(A['centre_tete'])}
+sq = {'tete_os': T, 'dir': {b.name: np.array((b.tail_local - b.head_local).normalized()) for b in os_}, 'longueur': {}, 'cheville': T['piedG'][2], 'ecart_pieds': .03, 'centre_tete': np.array(A['centre_tete']), 'r_torse': A.get('r_torse', .285), 'r_tete': A.get('r_tete', .37)}
 for o, f in (('cuisse', 'mollet'), ('mollet', 'pied'), ('bras', 'avant'), ('avant', 'main')): sq['longueur'][o] = float(np.linalg.norm(T[f + 'G'] - T[o + 'G']))
 cap = mv.enchainer(S['plans'], os.path.join(a.prive, 'mouvements'), sq, FPS)
 P, R = mv.poser(cap, sq); NB = cap.n
@@ -112,9 +112,9 @@ def aire(nom, pos, vers, l, w, coul):
     d = bpy.data.lights.new(nom, 'AREA'); d.shape = 'RECTANGLE'; d.size, d.size_y = l; d.energy = w; d.color = coul; o = bpy.data.objects.new(nom, d); o.location = pos; o.rotation_euler = (Vector(vers) - Vector(pos)).to_track_quat('-Z', 'Y').to_euler(); sc.collection.objects.link(o); return o
 
 
-K = D.get('lumiere', 1.0)
-aire('cle', (-2.6, -3.2, 3.6), (0, 0, 1.1), (1.7, 1.7), 330 * K, (1, .93, .84)); aire('contre', (2.4, 2.0, 3.2), (0, 0, 1.3), (1.0, 2.0), 260 * K, (1, .95, .88)); aire('face', (3.4, -3.6, 1.8), (0, 0, 1.0), (2.6, 2.6), 90 * K, (.86, .92, 1)); aire('fond', (0, -.5, 6.5), (0, 3.4, 1.5), (6, 3), 420 * K, (1, .97, .92))
-w = bpy.data.worlds.new('monde'); sc.world = w; bg = next(n for n in w.node_tree.nodes if n.type == 'BACKGROUND'); bg.inputs[0].default_value = (1, .93, .85, 1); bg.inputs[1].default_value = .32 * K
+K = D.get('lumiere', 1.0); U = 1 - .65 * D.get('relief', 0)  # relief : moins de lumière douce, muscles et plis plus marqués
+aire('cle', (-2.6, -3.2, 3.6), (0, 0, 1.1), (1.7, 1.7), 330 * K, (1, .93, .84)); aire('contre', (2.4, 2.0, 3.2), (0, 0, 1.3), (1.0, 2.0), 260 * K, (1, .95, .88)); aire('face', (3.4, -3.6, 1.8), (0, 0, 1.0), (2.6, 2.6), 90 * K * U, (.86, .92, 1)); aire('fond', (0, -.5, 6.5), (0, 3.4, 1.5), (6, 3), 420 * K, (1, .97, .92))
+w = bpy.data.worlds.new('monde'); sc.world = w; bg = next(n for n in w.node_tree.nodes if n.type == 'BACKGROUND'); bg.inputs[0].default_value = (1, .93, .85, 1); bg.inputs[1].default_value = .32 * K * U
 
 # ---- caméra : [seconde, [x, y, z], [vise x, y, z], focale mm]
 c = bpy.data.cameras.new('camera'); cam = bpy.data.objects.new('camera', c); sc.collection.objects.link(cam); sc.camera = cam; c.sensor_fit = 'VERTICAL'; c.sensor_height = 36

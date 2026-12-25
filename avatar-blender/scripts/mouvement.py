@@ -215,12 +215,12 @@ def poser(c, sq):
         bas, haut = P['bassin'] - [0, 0, 0.18], P['buste']
         tete = P['tete'] + app(R['tete'], sq['centre_tete'] - J['tete'])
         co = e + app(R['bras' + s], sq['dir']['bras' + s]) * sq['longueur']['bras']
-        co = e + nor(repousse(co, bas, haut, 0.285, dehors) - e) * sq['longueur']['bras']
+        co = e + nor(repousse(co, bas, haut, sq['r_torse'], dehors) - e) * sq['longueur']['bras']
         R['bras' + s] = entre(app(R['bras' + s], sq['dir']['bras' + s]), co - e) @ R['bras' + s]
         po = co + app(R['avant' + s], sq['dir']['avant' + s]) * sq['longueur']['avant']
         for _ in range(2):
-            po = repousse(po, bas, haut, 0.285, dehors)
-            po = repousse(po, tete - [0, 0, 0.02], tete + [0, 0, 0.06], 0.37, dehors)
+            po = repousse(po, bas, haut, sq['r_torse'], dehors)
+            po = repousse(po, tete - [0, 0, 0.02], tete + [0, 0, 0.06], sq['r_tete'], dehors)
         rot = entre(app(R['avant' + s], sq['dir']['avant' + s]), po - co)
         R['avant' + s] = rot @ R['avant' + s]; R['main' + s] = rot @ R['main' + s]
         P['avant' + s] = co; P['main' + s] = suite('avant' + s, 'main' + s)
