@@ -48,12 +48,21 @@ def peindre(brut, palette, numero):
     e = e ** 0.5
     x = 1 - np.exp(-2.0 * brut[:, :, 0])
     niveaux = np.linspace(0, 1, 1024)
-    rampe = np.stack([np.interp(niveaux, [0, 0.12, 0.55, 1], [0, p["ombre"][c], p["petale"][c], p["lumiere"][c]]) for c in range(3)], -1)
-    img = rampe.astype(np.float32)[np.minimum((x * 1023).astype(np.int32), 1023)]
+    index = np.minimum((x * 1023).astype(np.int32), 1023)
+
+    def teinter(petale, lumiere):
+        rampe = np.stack([np.interp(niveaux, [0, 0.12, 0.55, 1], [0, p["ombre"][c], petale[c], lumiere[c]]) for c in range(3)], -1)
+        return rampe.astype(np.float32)[index]
+
+    img = teinter(p["petale"], p["lumiere"])
+    y, u = np.mgrid[0:h, 0:l].astype(np.float32)
+    if "petale_bas" in p:  # deux teintes : l'une en haut du champ, l'autre en bas
+        bas = np.clip((y / h - 0.3) / 0.5, 0, 1)
+        bas = (bas * bas * (3 - 2 * bas))[:, :, None]
+        img = img * (1 - bas) + teinter(p["petale_bas"], p["lumiere_bas"]) * bas
     img += (1.5 * brut[:, :, 1:2]) * p["tige"] + (1.6 * brut[:, :, 2:3]) * p["lueur"]
     clair = img * np.clip((img.max(-1, keepdims=True) - 0.1) / 0.5, 0, 1)
     img += 0.26 * flou(clair, 7 * e) + 0.20 * flou(clair, 28 * e) + 0.14 * flou(clair, 95 * e)
-    y, u = np.mgrid[0:h, 0:l].astype(np.float32)
     d = ((u / l - 0.5) ** 2 + (y / h - 0.5) ** 2) * 2
     img = img * (1 - 0.45 * d[:, :, None]) + p["fond"] * (0.35 + 0.65 * (y / h)[:, :, None])
     img = np.where(img > 0.8, 0.8 + 0.2 * np.tanh((img - 0.8) / 0.2), img)

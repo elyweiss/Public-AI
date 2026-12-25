@@ -5,14 +5,18 @@ name: Vidéos fleurs rares
 # un lancement donne autant de vidéos que de couleurs, déposées sur MEGA dans videos/fleurs-rares/.
 
 on:
+  # ESSAI, à retirer avant la fusion
+  push:
+    branches: [claude/project-thread-p6col8]
   workflow_dispatch:
     inputs:
       fleur:
-        description: "Fleur"
+        description: "Fleur, ou « collection » : les dix vidéos de fleurs-rares/collection.json"
         required: true
-        default: pavot-bleu
+        default: collection
         type: choice
         options:
+          - collection
           - pavot-bleu
           - orchidee-fantome
           - reine-de-la-nuit
@@ -21,9 +25,9 @@ on:
           - camelia-middlemist
           - lycoris
       couleurs:
-        description: "Couleurs, séparées par des virgules : rouge, violet, blanc, bleu, turquoise, rose, or, vert, noir (ou « toutes »)"
+        description: "Couleurs d'une fleur seule : galaxie, braise, glacier, aurore, crepuscule, emeraude, opale, rubis, neon, lune, rouge, violet, blanc, bleu, turquoise, rose, or, vert, noir (ou « toutes »)"
         required: true
-        default: "bleu, violet, rouge"
+        default: "galaxie, crepuscule, neon"
         type: string
       format:
         description: "Format : vertical (9:16) ou horizontal (16:9)"
@@ -31,6 +35,12 @@ on:
         default: vertical
         type: choice
         options: [vertical, horizontal]
+      qualite:
+        description: "Qualité : 4k (2160 × 3840) ou full-hd (1080 × 1920)"
+        required: true
+        default: 4k
+        type: choice
+        options: [4k, full-hd]
       boucles:
         description: "Nombre de boucles de 5 secondes"
         required: true
@@ -38,7 +48,7 @@ on:
         type: choice
         options: ["2", "3", "4", "6"]
       variation:
-        description: "Numéro de variation : change la disposition des fleurs, les pétales et la musique"
+        description: "Numéro de variation d'une fleur seule : change la disposition des fleurs, les pétales et la musique"
         required: true
         default: "1"
         type: string
@@ -52,10 +62,9 @@ concurrency:
 
 env:
   PYTHONUNBUFFERED: "1"
-  FLEUR: ${{ inputs.fleur || 'pavot-bleu' }}
   FORMAT: ${{ inputs.format || 'vertical' }}
+  QUALITE: ${{ inputs.qualite || '4k' }}
   BOUCLES: ${{ inputs.boucles || '3' }}
-  VARIATION: ${{ inputs.variation || '1' }}
   EN_COURS: medias/fleurs-rares/en-cours/${{ github.run_id }}
 
 jobs:
@@ -64,15 +73,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      couleurs: ${{ steps.regie.outputs.couleurs }}
-      liste: ${{ steps.regie.outputs.liste }}
       parties: ${{ steps.regie.outputs.parties }}
+      videos: ${{ steps.regie.outputs.videos }}
     steps:
       - uses: actions/checkout@v6
       - name: Contrôler les choix
         id: regie
         env:
+          FLEUR: ${{ inputs.fleur || 'pavot-bleu' }}
           COULEURS: ${{ inputs.couleurs || 'bleu, violet, rouge' }}
+          VARIATION: ${{ inputs.variation || '1' }}
         run: python3 fleurs-rares/regie.py
       - name: Créer les dossiers sur MEGA
         env:
@@ -81,23 +91,28 @@ jobs:
         run: bash fleurs-rares/mega.sh
       # Créés d'avance : MEGA accepte les doublons si plusieurs machines les créent en même temps.
       - env:
-          LISTE: ${{ steps.regie.outputs.liste }}
+          DOSSIERS: ${{ steps.regie.outputs.dossiers }}
         run: |
           rclone mkdir mega:videos/fleurs-rares
-          for c in ${LISTE//,/ }; do rclone mkdir "mega:$EN_COURS/$c"; done
+          for d in $DOSSIERS; do rclone mkdir "mega:$EN_COURS/$d"; done
 
   rendu:
-    name: Images ${{ matrix.partie }}
+    name: ${{ matrix.partie.dossier }}, images ${{ matrix.partie.images }}
     needs: preparation
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
+      # Une machine en panne n'arrête pas les autres vidéos.
+      fail-fast: false
       max-parallel: 15
       matrix:
         partie: ${{ fromJSON(needs.preparation.outputs.parties) }}
     env:
-      PARTIE: ${{ matrix.partie }}
-      LISTE: ${{ needs.preparation.outputs.liste }}
+      FLEUR: ${{ matrix.partie.fleur }}
+      VARIATION: ${{ matrix.partie.variation }}
+      COULEURS: ${{ matrix.partie.couleurs }}
+      DOSSIER: ${{ matrix.partie.dossier }}
+      IMAGES: ${{ matrix.partie.images }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -113,24 +128,28 @@ jobs:
           python -m pip install --quiet bpy==5.3.1 opencv-python-headless
           bash fleurs-rares/mega.sh
       - name: Calculer les images
-        run: python fleurs-rares/scene.py --fleur "$FLEUR" --format "$FORMAT" --graine "$VARIATION" --images "$PARTIE" --sortie brut
+        run: python fleurs-rares/scene.py --fleur "$FLEUR" --format "$FORMAT" --qualite "$QUALITE" --graine "$VARIATION" --images "$IMAGES" --sortie brut
       - name: Peindre chaque couleur
-        run: python fleurs-rares/couleurs.py --brut brut --couleurs "$LISTE" --sortie parties
+        run: python fleurs-rares/couleurs.py --brut brut --couleurs "$COULEURS" --sortie parties
       # Les artifacts d'un dépôt public sont téléchargeables par tous : les images passent par MEGA.
       - name: Déposer la partie sur MEGA
-        run: rclone copy parties "mega:$EN_COURS" --retries 6 --retries-sleep 20s
+        run: rclone copy parties "mega:$EN_COURS/$DOSSIER" --retries 6 --retries-sleep 20s
 
   montage:
-    name: Vidéo ${{ matrix.couleur }}
+    name: Vidéo ${{ matrix.video.fleur }} ${{ matrix.video.couleur }}
     needs: [preparation, rendu]
+    if: ${{ !cancelled() && needs.preparation.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        couleur: ${{ fromJSON(needs.preparation.outputs.couleurs) }}
+        video: ${{ fromJSON(needs.preparation.outputs.videos) }}
     env:
-      COULEUR: ${{ matrix.couleur }}
+      FLEUR: ${{ matrix.video.fleur }}
+      VARIATION: ${{ matrix.video.variation }}
+      COULEUR: ${{ matrix.video.couleur }}
+      DOSSIER: ${{ matrix.video.dossier }}
     steps:
       - uses: actions/checkout@v6
       - name: Installer FFmpeg et l'accès MEGA
@@ -142,13 +161,14 @@ jobs:
           bash fleurs-rares/mega.sh
       - name: Assembler la boucle et composer le son
         run: |
-          rclone copy "mega:$EN_COURS/$COULEUR" parties --retries 6 --retries-sleep 20s
+          rclone copy "mega:$EN_COURS/$DOSSIER/$COULEUR" parties --retries 6 --retries-sleep 20s
           bash fleurs-rares/montage.sh parties "$BOUCLES" "$VARIATION" final.mp4
+          ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate:format=duration,size,bit_rate -of compact final.mp4
       - name: Déposer la vidéo finie sur MEGA, horodatée
         run: |
-          cible="videos/fleurs-rares/${FLEUR}_${COULEUR}_${FORMAT}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          cible="videos/fleurs-rares/${FLEUR}_${COULEUR}_${FORMAT}_${QUALITE}_$(date -u +%Y%m%d-%H%M%S).mp4"
           rclone copyto final.mp4 "mega:$cible"
           rclone lsf "mega:$cible" >/dev/null
           echo "Vidéo déposée : $cible" | tee -a "$GITHUB_STEP_SUMMARY"
           # Les morceaux de cette couleur ne servent plus.
-          rclone purge "mega:$EN_COURS/$COULEUR" || echo "::warning::morceaux non effacés sur MEGA"
+          rclone purge "mega:$EN_COURS/$DOSSIER/$COULEUR" || echo "::warning::morceaux non effacés sur MEGA"

@@ -21,6 +21,8 @@ import fleurs  # noqa: E402
 IPS = 30
 BOUCLE = 150  # 5 secondes
 FORMATS = {"horizontal": (1920, 1080), "vertical": (1080, 1920)}
+# Agrandissement, rayons par pixel (quatre fois plus de pixels en 4K, donc moins de rayons chacun).
+QUALITES = {"full-hd": (1, 48), "4k": (2, 16)}
 CAMERA = np.array([0, -9.0, 2.6])
 
 # Fleurs principales : position dans l'image (-1 à 1), distance à la caméra, taille.
@@ -64,6 +66,21 @@ def materiau(nom, canal, brillance, lueur, transparence):
     fibres = calcul("MULTIPLY", calcul("SINE", calcul("MULTIPLY", v, 34.0), 0), 0.03)
     bord = calcul("MULTIPLY", calcul("POWER", calcul("ABSOLUTE", v, 0), 5.0), 0.3)
     teinte = calcul("ADD", calcul("ADD", calcul("MULTIPLY", s, 0.5), 0.26), calcul("ADD", fibres, bord))
+    # Veines fines et irrégulières, étirées du cœur vers le bord : le détail que montre la 4K.
+    plan = noeud("ShaderNodeCombineXYZ")
+    l.new(calcul("MULTIPLY", v, 26.0), plan.inputs[0])
+    l.new(calcul("MULTIPLY", s, 2.6), plan.inputs[1])
+    l.new(noeud("ShaderNodeObjectInfo").outputs["Random"], plan.inputs[2])
+    grain = noeud("ShaderNodeTexNoise")
+    grain.inputs["Scale"].default_value = 1.0
+    grain.inputs["Detail"].default_value = 5.0
+    l.new(plan.outputs[0], grain.inputs["Vector"])
+    veines = next(x for x in grain.outputs if x.type == "VALUE")
+    teinte = calcul("MULTIPLY", teinte, calcul("ADD", 0.45, calcul("MULTIPLY", veines, 1.1)))
+    relief = noeud("ShaderNodeBump")
+    relief.inputs["Strength"].default_value = 0.35
+    relief.inputs["Distance"].default_value = 0.012
+    l.new(veines, relief.inputs["Height"])
     if canal != 0:
         teinte = calcul("ADD", 0.6 if canal == 1 else 0.55, 0.0)
     # Le champ s'enfonce dans la nuit : la lumière baisse avec la distance.
@@ -82,6 +99,8 @@ def materiau(nom, canal, brillance, lueur, transparence):
     lumiere = noeud("ShaderNodeEmission")
     for x, f in ((diffus, 1.0), (travers, 1.0), (reflet, 1.2), (lumiere, 1.0)):
         l.new(couleur(f), x.inputs["Color"])
+    for x in (diffus, travers, reflet):
+        l.new(relief.outputs[0], x.inputs["Normal"])
     lumiere.inputs["Strength"].default_value = lueur
     m1 = noeud("ShaderNodeMixShader")
     m1.inputs[0].default_value = transparence
@@ -137,14 +156,15 @@ def bpy_euler(direction):
     return Vector(direction).to_track_quat("-Z", "Y").to_euler()
 
 
-def creer(espece, fmt, graine, echantillons, echelle):
+def creer(espece, fmt, graine, qualite, echantillons, echelle):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
     r = np.random.default_rng(graine)
     info = fleurs.ESPECES[espece]
     pend = info.get("pend", False)
-    largeur, hauteur = FORMATS[fmt]
+    agrandir, rayons = QUALITES[qualite]
+    largeur, hauteur = (agrandir * x for x in FORMATS[fmt])
 
     # Caméra basse, comme allongé dans le champ.
     cd = bpy.data.cameras.new("camera")
@@ -202,7 +222,7 @@ def creer(espece, fmt, graine, echantillons, echelle):
             animer(cle, "value", force * (np.sin(tour + ph - dec) + 0.35 * np.sin(2 * tour + ph)), -1)
 
     for i, (xs, ys, dist, taille) in enumerate((PLACES_PEND if pend else PLACES)[fmt]):
-        d = fleurs.construire(espece, graine * 100 + i)
+        d = fleurs.construire(espece, graine * 100 + i, 1.8 if agrandir > 1 else 1.0)
         o, ph = poser(maillage(f"vedette{i}", d, mats), xs + r.uniform(-0.04, 0.04), ys + r.uniform(-0.03, 0.03), dist, taille, True)
         souplesse(o, d, ph)
 
@@ -276,7 +296,7 @@ def creer(espece, fmt, graine, echantillons, echelle):
     rd.use_persistent_data = True
     cy = sc.cycles
     cy.device = "CPU"
-    cy.samples = echantillons
+    cy.samples = echantillons or rayons
     cy.use_adaptive_sampling = True
     cy.adaptive_threshold = 0.02
     cy.use_denoising = True
@@ -299,7 +319,8 @@ def main():
     ap.add_argument("--graine", type=int, default=1)
     ap.add_argument("--images", required=True, help="numéros séparés par des virgules, ou debut:fin:pas")
     ap.add_argument("--sortie", required=True)
-    ap.add_argument("--echantillons", type=int, default=36)
+    ap.add_argument("--qualite", default="full-hd", choices=sorted(QUALITES))
+    ap.add_argument("--echantillons", type=int, default=0, help="0 : selon la qualité")
     ap.add_argument("--echelle", type=float, default=1.0)
     a = ap.parse_args()
     if ":" in a.images:
@@ -307,7 +328,7 @@ def main():
         numeros = range(debut, fin, pas)
     else:
         numeros = [int(x) for x in a.images.split(",")]
-    sc = creer(a.fleur, a.format, a.graine, a.echantillons, a.echelle)
+    sc = creer(a.fleur, a.format, a.graine, a.qualite, a.echantillons, a.echelle)
     for i in numeros:
         fichier = Path(a.sortie).resolve() / f"brut-{i:04d}.png"
         if fichier.is_file():

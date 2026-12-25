@@ -1,4 +1,8 @@
-"""Contrôle les choix du lancement et les répartit entre les machines."""
+"""Contrôle les choix du lancement et les répartit entre les machines.
+
+« collection » lit collection.json : plusieurs fleurs, chacune avec ses couleurs.
+Sinon, une seule fleur dans les couleurs demandées.
+"""
 import json
 import os
 import re
@@ -11,21 +15,31 @@ MACHINES, IMAGES = 15, 150
 
 
 def propre(x):
-    x = unicodedata.normalize("NFKD", x).encode("ascii", "ignore").decode()
+    x = unicodedata.normalize("NFKD", str(x)).encode("ascii", "ignore").decode()
     return re.sub(r"[^a-z]", "", x.lower())
 
 
-demande = [propre(c) for c in os.environ["COULEURS"].split(",") if c.strip()]
-couleurs = list(palettes) if demande == ["toutes"] else list(dict.fromkeys(demande))
-inconnues = [c for c in couleurs if c not in palettes]
-if inconnues or not couleurs:
-    raise SystemExit(f"::error::couleurs possibles : {', '.join(palettes)} ou « toutes »")
-graine = os.environ["VARIATION"].strip()
-if not re.fullmatch(r"[1-9]\d{0,4}", graine):
-    raise SystemExit("::error::variation : un nombre entre 1 et 99999")
+if os.environ["FLEUR"] == "collection":
+    lots = json.loads((ici / "collection.json").read_text(encoding="utf-8"))
+else:
+    lots = [{"fleur": os.environ["FLEUR"], "variation": os.environ["VARIATION"].strip(), "couleurs": os.environ["COULEURS"].split(",")}]
 
 pas = IMAGES // MACHINES
+parties, videos = [], []
+for lot in lots:
+    demande = [propre(c) for c in lot["couleurs"] if str(c).strip()]
+    couleurs = list(palettes) if demande == ["toutes"] else list(dict.fromkeys(demande))
+    if not couleurs or any(c not in palettes for c in couleurs):
+        raise SystemExit(f"::error::couleurs possibles : {', '.join(palettes)} ou « toutes »")
+    if not re.fullmatch(r"[a-z-]+", lot["fleur"]) or not re.fullmatch(r"[1-9]\d{0,4}", str(lot["variation"])):
+        raise SystemExit("::error::fleur inconnue, ou variation qui n'est pas un nombre entre 1 et 99999")
+    scene = {"fleur": lot["fleur"], "variation": str(lot["variation"]), "dossier": f"{lot['fleur']}-{lot['variation']}"}
+    parties += [{**scene, "couleurs": ",".join(couleurs), "images": f"{i}:{i + pas}:1"} for i in range(0, IMAGES, pas)]
+    videos += [{**scene, "couleur": c} for c in couleurs]
+if len(parties) > 256 or len(videos) > 256:
+    raise SystemExit("::error::17 scènes au plus par lancement")
+
 with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-    f.write(f"couleurs={json.dumps(couleurs)}\nliste={','.join(couleurs)}\n")
-    f.write(f"parties={json.dumps([f'{i}:{i + pas}:1' for i in range(0, IMAGES, pas)])}\n")
-print(f"{len(couleurs)} vidéo(s) : {', '.join(couleurs)}")
+    f.write(f"parties={json.dumps(parties)}\nvideos={json.dumps(videos)}\n")
+    f.write(f"dossiers={' '.join(v['dossier'] + '/' + v['couleur'] for v in videos)}\n")
+print(f"{len(videos)} vidéo(s) à partir de {len(lots)} scène(s)")

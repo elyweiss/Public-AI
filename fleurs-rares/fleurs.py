@@ -33,7 +33,8 @@ def vers(direction):
 
 
 class Maillage:
-    def __init__(self, graine):
+    def __init__(self, graine, finesse=1.0):
+        self.finesse = finesse
         self.alea = np.random.default_rng(graine)
         self.points, self.faces, self.matieres = [], [], []
         self.long, self.travers, self.souple = [], [], []
@@ -59,6 +60,7 @@ class Maillage:
                creux=0.25, onde=0.1, plis=3.0, torsion=0.0, base=0.12, matiere=PETALE, fin=36, large=13):
         """angle et enroule : en degrés, mesurés depuis l'axe de la fleur."""
         r = self.alea
+        fin, large = round(fin * self.finesse), round(large * self.finesse)
         s = np.linspace(0, 1, fin)
         theta = np.radians(angle + enroule * s ** puissance)
         ds = longueur / (fin - 1)
@@ -112,10 +114,11 @@ class Maillage:
         return p[-1]
 
     def boule(self, centre, rayon, souple=0.0, allonge=1.7, matiere=ACCENT):
-        a = np.linspace(0.05, np.pi - 0.05, 7)
-        p = np.stack([np.zeros(7), np.zeros(7), -np.cos(a) * rayon * allonge], -1)
+        k = round(7 * self.finesse)
+        a = np.linspace(0.05, np.pi - 0.05, k)
+        p = np.stack([np.zeros(k), np.zeros(k), -np.cos(a) * rayon * allonge], -1)
         n = self.total
-        self.tube(p + centre, np.sin(a) * rayon, matiere, 0, 7)
+        self.tube(p + centre, np.sin(a) * rayon, matiere, 0, k)
         self.souple[-1] = np.full(self.total - n, souple)
 
     def tige(self, bas, haut, rayon=0.045, courbe=0.18):
@@ -306,8 +309,8 @@ ESPECES = {
 }
 
 
-def construire(espece, graine):
-    m = Maillage(graine)
+def construire(espece, graine, finesse=1.0):
+    m = Maillage(graine, finesse)
     ESPECES[espece]["faire"](m)
     return m.fini()
 
