@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# Anime la photo d'une scène. Usage : fabriquer.sh <dossier avatar-ia du dépôt privé> <scène> <programme sd-cli> <dossier modeles> <sortie>
+# Anime la photo d'une scène. Usage : fabriquer.sh <dossier avatar-ia du dépôt privé> <scène> <programme sd-cli> <dossier modeles> <sortie> <étape>
+# Étapes : mouvement (photo animée et aperçu rapide), puis complet (décodeur complet, lent).
 # Les journaux sont publics : seules les durées et les erreurs s'affichent, jamais le texte de la scène.
 set -euo pipefail
-prive=$1 scene=$2 moteur=$3 modeles=$(realpath "$4") sortie=$5
+prive=$1 scene=$2 moteur=$3 modeles=$(realpath "$4") sortie=$5 etape=$6
 ici=$(cd "$(dirname "$0")" && pwd)
 json="$prive/scenes/$scene.json"
 lire() { jq -r ".$1" "$json"; }
 L=$(lire largeur) H=$(lire hauteur) N=$(lire images) IPS=$(lire images_par_seconde)
 mkdir -p "$sortie"; sortie=$(realpath "$sortie")
-
-ffmpeg -v error -y -i "$prive/$(lire photo)" \
-  -vf "scale=$L:$H:force_original_aspect_ratio=increase:flags=lanczos,crop=$L:$H" "$sortie/photo.png"
 
 lancer() { # programme.dgl, puis les réglages
   local programme=$1 code=0; shift
@@ -29,14 +27,19 @@ encoder() { # fichier brut, vidéo
   [ "$n" = "$N" ] || { echo "::error::$N images attendues, $n obtenues"; exit 1; }
 }
 
-lancer animer.dgl --dgl-arg "model_path=$modeles/wan.gguf" --dgl-arg "text_path=$modeles/umt5.gguf" \
-  --dgl-arg "vae_path=$modeles/vae.safetensors" --dgl-arg "photo=$sortie/photo.png" --dgl-arg "latent_path=$sortie/latent.npy" \
-  --dgl-arg "prompt=$(lire texte)" --dgl-arg "seed=$(lire graine)" --dgl-arg "width=$L" --dgl-arg "height=$H" --dgl-arg "frames=$N"
-
 decoder() { # programme, décodeur, vidéo
   lancer "$1" --dgl-arg "vae_path=$modeles/$2" --dgl-arg "latent_path=$sortie/latent.npy" --dgl-arg "output_path=$sortie/brut.avi" --dgl-arg "fps=$IPS"
   encoder "$sortie/brut.avi" "$3"
 }
-decoder apercu.dgl petit-vae.safetensors "$sortie/$scene-apercu.mp4"
-# Le décodeur complet est lent : l'aperçu reste disponible s'il est interrompu.
-if [ "${COMPLET:-oui}" = oui ]; then decoder decoder.dgl vae.safetensors "$sortie/$scene.mp4"; fi
+case $etape in
+  mouvement)
+    ffmpeg -v error -y -i "$prive/$(lire photo)" \
+      -vf "scale=$L:$H:force_original_aspect_ratio=increase:flags=lanczos,crop=$L:$H" "$sortie/photo.png"
+    lancer animer.dgl --dgl-arg "model_path=$modeles/wan.gguf" --dgl-arg "text_path=$modeles/umt5.gguf" \
+      --dgl-arg "vae_path=$modeles/vae.safetensors" --dgl-arg "photo=$sortie/photo.png" --dgl-arg "latent_path=$sortie/latent.npy" \
+      --dgl-arg "prompt=$(lire texte)" --dgl-arg "seed=$(lire graine)" --dgl-arg "width=$L" --dgl-arg "height=$H" --dgl-arg "frames=$N"
+    decoder apercu.dgl petit-vae.safetensors "$sortie/$scene-apercu.mp4"
+    ;;
+  complet) decoder decoder.dgl vae.safetensors "$sortie/$scene.mp4" ;;
+  *) echo "::error::étape inconnue : $etape"; exit 1 ;;
+esac
