@@ -4,8 +4,6 @@ name: Publier fleurs rares sur TikTok
 # chacune à son heure. Peut aussi publier tout de suite une vidéo déjà faite.
 
 on:
-  push:
-    branches: [claude/project-thread-p6col8]
   schedule:
     # Quatre passages par jour suffisent : chacun couvre les 14 heures suivantes.
     - cron: "20 1,7,13,19 * * *"
@@ -37,28 +35,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  nom:
+  envoi:
+    name: Envoyer à Buffer
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 180
+    env:
+      ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'file' }}
+      VIDEO: ${{ inputs.video }}
+      MODE: ${{ inputs.mode || 'automatique' }}
+      BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+      BUFFER_CHANNEL_ID: ${{ secrets.BUFFER_CHANNEL_ID }}
     steps:
-      # Quel nom porte la clé Buffer ? Présence seulement, aucune valeur.
-      - env:
-          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY != '' }}
-          BUFFER_API_TOKEN: ${{ secrets.BUFFER_API_TOKEN != '' }}
-          BUFFER_TOKEN: ${{ secrets.BUFFER_TOKEN != '' }}
-          BUFFER_ACCESS_TOKEN: ${{ secrets.BUFFER_ACCESS_TOKEN != '' }}
-          BUFFER_KEY: ${{ secrets.BUFFER_KEY != '' }}
-          BUFFER_API: ${{ secrets.BUFFER_API != '' }}
-          BUFFER: ${{ secrets.BUFFER != '' }}
-          BUFFER_SECRET: ${{ secrets.BUFFER_SECRET != '' }}
-          BUFFER_API_SECRET: ${{ secrets.BUFFER_API_SECRET != '' }}
-          BUFFER_SECRET_KEY: ${{ secrets.BUFFER_SECRET_KEY != '' }}
-          BUFFER_APIKEY: ${{ secrets.BUFFER_APIKEY != '' }}
-          BUFFER_API_KEYS: ${{ secrets.BUFFER_API_KEYS != '' }}
-          BUFFER_CLE_API: ${{ secrets.BUFFER_CLE_API != '' }}
-          API_BUFFER: ${{ secrets.API_BUFFER != '' }}
-          BUFFER_ACCESS_KEY: ${{ secrets.BUFFER_ACCESS_KEY != '' }}
-          BUFFER_CLIENT_SECRET: ${{ secrets.BUFFER_CLIENT_SECRET != '' }}
-          API_KEY_BUFFER: ${{ secrets.API_KEY_BUFFER != '' }}
-          API_TOKEN_BUFFER: ${{ secrets.API_TOKEN_BUFFER != '' }}
-        run: env | grep BUFFER | grep '=true' || echo aucun
+      - uses: actions/checkout@v6
+      - name: Contrôler la clé Buffer
+        if: env.ACTION != 'file'
+        run: python3 fleurs-rares/envoyer.py --verifier
+      - name: Installer FFmpeg, les polices et l'accès MEGA
+        if: env.ACTION != 'verifier'
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-numpy fonts-lato fonts-ebgaramond >/dev/null
+          bash fleurs-rares/mega.sh
+      - name: Envoyer la file d'attente
+        if: env.ACTION == 'file'
+        run: python3 fleurs-rares/envoyer.py --mode "$MODE"
+      - name: Publier une vidéo avec une musique neuve
+        if: env.ACTION == 'video'
+        run: |
+          [ -n "$VIDEO" ] || { echo "::error::indiquer un morceau du nom de la vidéo"; exit 1; }
+          python3 fleurs-rares/envoyer.py --video "$VIDEO" --mode "$MODE"
