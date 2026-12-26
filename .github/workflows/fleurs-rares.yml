@@ -5,6 +5,8 @@ name: Vidéos fleurs rares
 # un lancement donne autant de vidéos que de couleurs, déposées sur MEGA dans videos/fleurs-rares/.
 
 on:
+  push:
+    branches: [claude/project-thread-p6col8]
   schedule:
     # Chaque jour à 0 h GMT, du 27 décembre au 2 janvier : 100 vidéos en tout, publiées sur TikTok
     # toutes les 1 h 40 min 48 s. En dehors de cette semaine, le lancement s'arrête aussitôt.
@@ -82,8 +84,8 @@ concurrency:
 env:
   PYTHONUNBUFFERED: "1"
   FORMAT: ${{ inputs.format || 'vertical' }}
-  QUALITE: ${{ inputs.qualite || '4k' }}
-  BOUCLES: ${{ inputs.boucles || '3' }}
+  QUALITE: ${{ inputs.qualite || 'essai' }}
+  BOUCLES: ${{ inputs.boucles || '2' }}
   EN_COURS: medias/fleurs-rares/en-cours/${{ github.run_id }}
 
 jobs:
@@ -100,7 +102,7 @@ jobs:
       - name: Contrôler les choix
         id: regie
         env:
-          FLEUR: ${{ inputs.fleur || 'semaine' }}
+          FLEUR: ${{ inputs.fleur || 'essai' }}
           AMBIANCE: ${{ inputs.ambiance }}
           COULEURS: ${{ inputs.couleurs || 'bleu, violet, rouge' }}
           VARIATION: ${{ inputs.variation || '1' }}

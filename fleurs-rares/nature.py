@@ -342,7 +342,7 @@ def desert(r, oeil):
     poudre = Points("poudre", n, matiere("poudre", 0, 0, lueur=0.9), oeil, 6)
     ciel = Ciel(r, oeil, 1500, (r.uniform(-0.13, 0.13), 0.29, 0.03))
     soleil((-0.95 if incl > 0 else 0.95, -0.2, -0.3), 2.6)
-    soleil((0, 1, -0.6), 0.5, 1.0)
+    soleil((0, 1, -0.6), 0.22, 1.0)
 
     def image(t):
         def ou(q):

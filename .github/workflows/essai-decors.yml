@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        decors: ["mer desert pluie", "tornade", "volcan"]
+        part: [0, 1]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -20,20 +20,22 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 >/dev/null
           python -m pip install --quiet bpy==5.3.1 opencv-python-headless
-      - env:
-          DECORS: ${{ matrix.decors }}
-        run: |
-          cd fleurs-rares
-          for d in $DECORS; do
-            mkdir -p b; rm -f b/*
-            s=$(date +%s)
-            python scene.py --fleur $d --graine 1 --images 40 --echelle 0.5 --echantillons 32 --sortie b 2>&1 | grep -E "Error|error|line|prête" || true
-            echo "$d : $(($(date +%s) - s)) s"
-            python - $d <<'P'
-          import sys, base64, cv2, couleurs as c
-          d = sys.argv[1]
-          p = {"mer": "aurore", "desert": "or", "neige": "bleu", "tornade": "crepuscule", "aurore-boreale": "aurore", "volcan": "braise", "meduses": "galaxie", "foret": "emeraude", "automne": "braise", "pluie": "neon"}[d]
-          i = c.peindre(c.lire("b/brut-0040.png"), c.PALETTES[p], 0)[:, :, ::-1]
-          print("IMG", d, base64.b64encode(cv2.imencode(".jpg", i, [1, 80])[1]).decode())
+      - run: |
+          cd fleurs-rares; mkdir b
+          python - ${{ matrix.part }} > liste <<'P'
+          import sys
+          src = open("regie.py").read()
+          g = {"__file__": "regie.py"}
+          exec(src[:src.index("choix, creneaux")], g)
+          for k, (d, a, c) in list(enumerate(g["semaine"]()))[int(sys.argv[1])::2]:
+              if a == "nature": print(d, k + 1, c)
           P
-          done
+          while read d v c; do
+            rm -f b/*; timeout 240 python scene.py --fleur $d --graine $v --images 100 --echelle 0.2 --echantillons 16 --sortie b >/dev/null 2>l </dev/null || tail -3 l
+            python - $d $v $c <<'P'
+          import sys, base64, cv2, couleurs as c
+          d, v, p = sys.argv[1:]
+          i = c.peindre(c.lire("b/brut-0100.png"), c.PALETTES[p], 0)[:, :, ::-1]
+          print("IMG", f"{d}-{int(v):03d}", base64.b64encode(cv2.imencode(".jpg", i, [1, 80])[1]).decode(), f"lum={i.mean():.0f}")
+          P
+          done < liste
