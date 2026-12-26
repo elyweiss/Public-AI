@@ -4,8 +4,6 @@ name: Publier fleurs rares sur TikTok
 # chacune à son heure. Peut aussi publier tout de suite une vidéo déjà faite.
 
 on:
-  push:
-    branches: [claude/project-thread-p6col8]
   schedule:
     # Quatre passages par jour suffisent : chacun couvre les 14 heures suivantes.
     - cron: "20 1,7,13,19 * * *"
@@ -42,8 +40,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      ACTION: ${{ github.event_name == 'push' && 'video' || github.event_name == 'workflow_dispatch' && inputs.action || 'file' }}
-      VIDEO: ${{ inputs.video || 'pavot-bleu_violet_champ_vertical_4k' }}
+      ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'file' }}
+      VIDEO: ${{ inputs.video }}
       MODE: ${{ inputs.mode || 'automatique' }}
       BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
       BUFFER_CHANNEL_ID: ${{ secrets.BUFFER_CHANNEL_ID }}
