@@ -3,6 +3,8 @@
 Dans l'onglet Actions, choisir « Vidéos fleurs rares », puis « Run workflow ».
 
 - **Fleur** : `collection` produit les dix vidéos de `collection.json` ; sinon, une fleur : pavot-bleu, orchidee-fantome, reine-de-la-nuit, fleur-chauve-souris, liane-de-jade, camelia-middlemist, lycoris.
+- **Décors de nature** : pluie, neige, tornade, desert, mer, aurore-boreale, volcan, meduses, foret, automne.
+- **Essai** : `essai`, avec la qualité `essai`, dépose une vidéo courte par décor sur MEGA, dans `videos/teste videos de la semaine/`.
 - **Couleurs** : une vidéo par couleur, pour un seul calcul de la scène. Les teintes se règlent dans `couleurs.json`.
 - **Ambiance** : `champ`, ou `solo` pour une seule fleur sur fond presque noir. Dans la collection, chaque ligne a la sienne.
 - **Format** : vertical 9:16 (1080 × 1920) par défaut, ou horizontal (1920 × 1080).
@@ -14,7 +16,9 @@ Les vidéos arrivent sur MEGA dans `videos/fleurs-rares/`.
 
 ## Publication sur TikTok
 
-Chaque jour à 0 h GMT, « Vidéos fleurs rares » fabrique 15 vidéos et les range sur MEGA dans `videos/fleurs-rares/a-publier/`, avec leur heure de publication devant le nom : 8 h GMT, puis toutes les 1 h 36. « Publier fleurs rares sur TikTok » les envoie à Buffer, puis les déplace dans `publiees/`. Buffer gratuit n'accepte que 10 publications programmées à la fois : l'envoi se fait donc en quatre passages par jour.
+La semaine du 27 décembre 2026 compte 100 vidéos 4K, une toutes les 1 h 40 min 48 s, du 27 décembre à 12 h GMT au 3 janvier à 12 h GMT. Chaque nuit à 0 h GMT, « Vidéos fleurs rares » fabrique les 14 ou 15 vidéos des 24 heures suivantes et les range sur MEGA dans `videos/fleurs-rares/a-publier/`, avec leur heure de publication devant le nom. « Publier fleurs rares sur TikTok » les envoie à Buffer, puis les déplace dans `publiees/`. Buffer gratuit n'accepte que 10 publications programmées à la fois : l'envoi se fait donc en quatre passages par jour. Après cette semaine, plus rien ne se fabrique.
+
+Le programme est écrit dans `regie.py` : premier jour, nombre de vidéos, couleurs de chaque décor. Deux vidéos de suite n'ont jamais le même style.
 
 - Secret du dépôt : `BUFFER_API_TOKEN`. Avec plusieurs comptes TikTok dans Buffer, ajouter `BUFFER_CHANNEL_ID`.
 - Descriptions, noms et hashtags : `legendes.json`, en anglais, cinq hashtags au plus (limite de TikTok).
@@ -24,6 +28,8 @@ Chaque jour à 0 h GMT, « Vidéos fleurs rares » fabrique 15 vidéos et les ra
 | Fichier | Rôle |
 |---|---|
 | `fleurs.py` | modèles 3D des fleurs |
+| `nature.py` | décors de nature |
+| `regie.py` | programme de la semaine, partage entre les machines |
 | `scene.py` | champ, vent, pétales, lumière, caméra (Blender Cycles) |
 | `couleurs.py` | couleurs, halo et grain |
 | `son.py` | musique originale, sans coupure entre la fin et le début |
