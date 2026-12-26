@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: avatar-ia-${{ github.ref_name }}
+  group: avatar-ia-${{ github.ref_name }}-${{ inputs.scenes }}
   cancel-in-progress: false
 
 env:
@@ -99,16 +99,85 @@ jobs:
           prendre wan.gguf "$hf/hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF/resolve/main/Wan2_2-TI2V-5B-Turbo-Q8_0.gguf"
           prendre umt5.gguf "$hf/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q8_0.gguf"
           prendre vae.safetensors "$hf/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors"
+          prendre agrandir.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth
           prendre petit-vae.safetensors https://github.com/madebyollin/taehv/raw/refs/heads/main/safetensors/taew2_2.safetensors
           ls -l; free -h; lscpu | grep 'Model name'; df -h . | tail -1
       - name: Animer la photo
         run: bash avatar-ia/fabriquer.sh prive/avatar-ia "$SCENE" moteur/sd-cli modeles sortie
+      # Lancement d'essai depuis une autre branche : copie privée, pour contrôler le résultat.
+      - name: Garder une copie de contrôle dans le dépôt privé
+        if: github.ref_name != 'main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          FICHIER: sortie/${{ matrix.scene }}-apercu.mp4
+        run: |
+          jq -n --rawfile c <(base64 -w0 "$FICHIER") --arg b "$GITHUB_REF_NAME" --arg m "Avatar IA : essai $(basename "$FICHIER")" \
+            '{message:$m,branch:$b,content:$c}' > envoi.json
+          for i in 1 2 3 4 5 6; do
+            gh api -X PUT "repos/$DEPOT_PRIVE/contents/avatar-ia/essais/$GITHUB_RUN_ID-$(basename "$FICHIER")" --input envoi.json --silent && break
+            sleep $((i * 7))
+          done
       - uses: actions/upload-artifact@v6
-        if: always()
+        with:
+          name: avatar-ia-brut-${{ matrix.scene }}
+          path: |
+            sortie/latent.npy
+            sortie/*-apercu.mp4
+          retention-days: 14
+          if-no-files-found: error
+
+  final:
+    name: Pleine qualité ${{ matrix.scene }}
+    needs: [moteur, video]
+    if: always() && needs.moteur.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: ${{ fromJSON(needs.moteur.outputs.scenes) }}
+    env:
+      SCENE: ${{ matrix.scene }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: avatar-ia-brut-${{ matrix.scene }}
+          path: sortie
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Installer le décodeur complet
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install --quiet torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet diffusers==0.35.2 transformers accelerate numpy opencv-python-headless
+      - name: Passer en pleine qualité
+        run: |
+          ips=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "sortie/$SCENE-apercu.mp4")
+          python avatar-ia/decoder_complet.py sortie/latent.npy "$ips" sortie/brut.mkv "sortie/$SCENE-apercu.mp4"
+          python -W ignore avatar-ia/stabiliser.py sortie/brut.mkv "sortie/$SCENE.mp4"
+      # Lancement d'essai depuis une autre branche : copie privée, pour contrôler le résultat.
+      - name: Garder une copie de contrôle dans le dépôt privé
+        if: github.ref_name != 'main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          FICHIER: sortie/${{ matrix.scene }}.mp4
+        run: |
+          jq -n --rawfile c <(base64 -w0 "$FICHIER") --arg b "$GITHUB_REF_NAME" --arg m "Avatar IA : essai $(basename "$FICHIER")" \
+            '{message:$m,branch:$b,content:$c}' > envoi.json
+          for i in 1 2 3 4 5 6; do
+            gh api -X PUT "repos/$DEPOT_PRIVE/contents/avatar-ia/essais/$GITHUB_RUN_ID-$(basename "$FICHIER")" --input envoi.json --silent && break
+            sleep $((i * 7))
+          done
+      - uses: actions/upload-artifact@v6
         with:
           name: avatar-ia-${{ matrix.scene }}
-          path: sortie/*.mp4
+          path: sortie/${{ matrix.scene }}.mp4
           retention-days: 14
+          if-no-files-found: error
       - name: Déposer la vidéo sur MEGA
         env:
           MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}

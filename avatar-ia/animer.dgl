@@ -12,6 +12,8 @@ var {
     width = 480
     height = 832
     frames = 81
+    # lcm remet du bruit à chaque étape, euler suit un chemin continu.
+    methode = "lcm"
 }
 
 fn main() {
@@ -31,7 +33,7 @@ fn main() {
     # Les 4 étapes du modèle rapide : 1000, 750, 500 et 250, décalées de 5.
     sigmas = tensor::vector([1.0, 0.9375, 0.8333, 0.625, 0.0])
     start = add_noise(predict, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
-    latent = sample(start, sigmas, predict = predict, method = "lcm", rng = rng, base = base, denoise_mask = video_mask, mask_input = true)
+    latent = sample(start, sigmas, predict = predict, method = methode, rng = rng, base = base, denoise_mask = video_mask, mask_input = true)
     saved = tensor::save(latent_path, latent)
     return {output_path = saved}
 }
