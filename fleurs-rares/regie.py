@@ -103,7 +103,7 @@ for i, v in enumerate(videos):
 # Où ranger chaque vidéo sur MEGA. Celles de la semaine attendent avec leur heure de publication devant le nom.
 for i, v in enumerate(videos):
     v["rangement"] = (f"videos/fleurs-rares/a-publier/{creneaux[i]:%Y%m%dT%H%M}_" if creneaux
-                      else "videos/teste videos de la semaine/" if choix == "essai" else "videos/fleurs-rares/")
+                      else "videos/teste videos de la semaine/" if os.environ.get("QUALITE") == "essai" else "videos/fleurs-rares/")
 if len(parties) > 256 or len(videos) > 256:
     raise SystemExit("::error::17 scènes au plus par lancement")
 

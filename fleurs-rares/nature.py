@@ -317,10 +317,10 @@ def mer(r, oeil):
 def desert(r, oeil):
     """Dunes aux crêtes nettes, sable emporté par le vent, ciel étoilé."""
     grand, fin = bruit(r, 256, 2.4), bruit(r, 256, 1.9)
-    pas, incl = r.uniform(17, 22), r.uniform(0.6, 0.95) * r.choice([-1, 1])
+    pas, incl = r.uniform(13, 17), r.uniform(0.75, 1.0) * r.choice([-1, 1])
 
     def relief(x, y):
-        u = (y * 0.75 + incl * x + 13 * lire(grand, x / 90, y / 90)) / pas
+        u = (y * 0.42 + incl * x + 11 * lire(grand, x / 90, y / 90)) / pas
         u = 1 - (u - np.floor(u))
         dune = np.where(u < 0.72, (u / 0.72) ** 1.5, 1 - np.maximum((u - 0.72) / 0.28, 0) ** 0.85)
         h = dune * (1.4 + 4.2 * lire(grand, x / 70 + 0.3, y / 70)) * marche(3, 16, y)
@@ -340,8 +340,8 @@ def desert(r, oeil):
     dx, dist = r.uniform(1.0, 5.0, n) * (-1 if incl > 0 else 1), depart[:, 1]
     haut, ph, vague = r.uniform(0.05, 0.9, n), r.uniform(0, 1, n), r.uniform(0, TAU, n)
     poudre = Points("poudre", n, matiere("poudre", 0, 0, lueur=0.9), oeil, 6)
-    ciel = Ciel(r, oeil, 1500, (r.uniform(-0.13, 0.13), 0.29, 0.03))
-    soleil((-0.95 if incl > 0 else 0.95, -0.2, -0.3), 2.6)
+    ciel = Ciel(r, oeil, 1500, (r.uniform(-0.13, 0.13), 0.21, 0.035))
+    soleil((-0.95 if incl > 0 else 0.95, -0.12, -0.42), 2.6)
     soleil((0, 1, -0.6), 0.22, 1.0)
 
     def image(t):
@@ -631,9 +631,11 @@ def meduses(r, oeil):
     bras = matiere("bras", 0, 0.3, travers=0.4, lueur=0.30, voile=True, nuit=0.02)
     coeur = matiere("coeur", 2, 0.1, lueur=0.8)
     del cloche
+    sens = r.choice([-1, 1])
     places = [(-0.10, 0.36, 7.2, 1.0), (0.52, -0.02, 10.0, 0.95), (-0.60, -0.28, 11.5, 0.95), (0.25, 0.80, 14.0, 1.0), (-0.75, 0.70, 17.0, 1.1), (0.75, -0.62, 15.0, 1.0)]
     betes = []
     for i, (xs, zs, d, ech) in enumerate(places):
+        xs, zs, d = sens * xs + r.uniform(-0.08, 0.08), zs + r.uniform(-0.09, 0.09), d * r.uniform(0.94, 1.06)
         ns, na = 44, 128
         f = Forme(f"cloche{i}", np.zeros((ns * na, 3)), quadrillage(ns, na, True), voile)
         c = Forme(f"coeur{i}", np.zeros((4 * 60 * 6, 3)), np.concatenate([quadrillage(60, 6, True) + 360 * k for k in range(4)]), coeur)
@@ -800,7 +802,9 @@ def automne(r, oeil):
 
     # Branches qui entrent par les côtés, en haut.
     attaches, pieces = [], []
+    sens = r.choice([-1, 1])
     for cote, z0, d, lg in ((-1, 3.55, 6.4, 3.3), (1, 4.35, 8.0, 3.4), (-1, 5.1, 10.5, 4.4), (1, 2.6, 9.6, 1.9)):
+        cote, z0, lg = cote * sens, z0 + r.uniform(-0.25, 0.25), lg * r.uniform(0.85, 1.1)
         s = np.linspace(0, 1, 26)
         x0 = cote * (0.235 * d + 0.5)
         ligne = np.stack([x0 - cote * lg * s, d + 0.25 * np.sin(4 * s), z0 + 0.45 * s - 0.95 * s ** 2 + 0.07 * np.sin(9 * s)], -1)
