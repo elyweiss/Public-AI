@@ -115,12 +115,13 @@ def programmer(fichier, nom, quand, chaine, organisation, mode):
     """Choisit la miniature, écrit la description en anglais et programme la publication."""
     textes = json.loads((ICI / "legendes.json").read_text(encoding="utf-8"))
     mots = nom.split("_")
-    fleur = next((v for k, v in textes["fleurs"].items() if k in mots), "Rare Flower")
+    genre = "nature" if any(k in mots for k in textes["nature"]) else "fleurs"
+    sujet = next((v for k, v in textes[genre].items() if k in mots), "Rare Flower")
     couleur = next((v for k, v in textes["couleurs"].items() if k in mots), "")
-    titre = f"{couleur} {fleur}".strip()
+    titre = f"{couleur} {sujet}".strip()
     # Le nom porte la date et l'heure : le tirage change d'une vidéo à l'autre.
     hasard = random.Random(nom)
-    texte = hasard.choice(textes["textes"]).format(nom=titre) + "\n\n" + hasard.choice(textes["hashtags"])
+    texte = hasard.choice(textes["textes"]).format(nom=titre) + "\n\n" + hasard.choice(textes["hashtags"]) + " " + textes["cinquième hashtag"][genre]
     r = subprocess.run(["bash", str(ICI / "miniature.sh"), str(fichier)], capture_output=True, text=True)
     if r.returncode:
         arret(f"miniature non choisie : {r.stderr[-300:]}")

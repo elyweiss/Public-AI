@@ -23,7 +23,7 @@ IPS = 30
 BOUCLE = 150  # 5 secondes
 FORMATS = {"horizontal": (1920, 1080), "vertical": (1080, 1920)}
 # Agrandissement, rayons par pixel (quatre fois plus de pixels en 4K, donc moins de rayons chacun).
-QUALITES = {"full-hd": (1, 48), "4k": (2, 16)}
+QUALITES = {"full-hd": (1, 48), "4k": (2, 16), "essai": (1, 16)}
 CAMERA = np.array([0, -9.0, 2.6])
 
 # Fleurs principales : position dans l'image (-1 à 1), distance à la caméra, taille.
@@ -353,7 +353,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--fleur", required=True, choices=sorted([*fleurs.ESPECES, *nature.DECORS]))
     ap.add_argument("--format", default="vertical", choices=sorted(FORMATS))
-    ap.add_argument("--ambiance", default="champ", choices=["champ", "solo"])
+    ap.add_argument("--ambiance", default="champ", choices=["champ", "solo", "nature"])
     ap.add_argument("--graine", type=int, default=1)
     ap.add_argument("--images", required=True, help="numéros séparés par des virgules, ou debut:fin:pas")
     ap.add_argument("--sortie", required=True)

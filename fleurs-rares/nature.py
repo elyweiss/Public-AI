@@ -294,7 +294,7 @@ def mer(r, oeil):
     ecume = lire(bruit(r, 512, 1.1), x.ravel() / 7, y.ravel() / 7)
     forme = Forme("mer", base, quadrillage(a, b), eau(0.24, 0.35))
     # Un grand halo bas sur l'horizon : chaque vague en renvoie un morceau.
-    lampe((0, 230, 48), (0, 20, 0), 120, 48000)
+    lampe((0, 230, 48), (0, 20, 0), 120, 26000)
     lampe((-60, 90, 30), (0, 15, 0), 30, 34000)
     lampe((8, -6, 14), (0, 16, 0), 8, 1500)
     ciel = Ciel(r, oeil, 700, (r.uniform(-0.12, 0.12), 0.25, 0.045))
@@ -302,7 +302,7 @@ def mer(r, oeil):
     def image(t):
         p, serre = base.copy(), np.zeros(len(base))
         for n, kx, ky, h, ph, k in ondes:
-            f = h * np.exp(-(loin * k / 90) ** 2)  # les petites vagues se fondent au loin
+            f = h * np.exp(-(loin * k / 260) ** 2)  # les petites vagues se fondent au loin
             angle = kx * base[:, 0] + ky * base[:, 1] - TAU * n * t + ph
             c, s = np.cos(angle), np.sin(angle)
             p[:, 2] += f * c
@@ -342,7 +342,7 @@ def desert(r, oeil):
     poudre = Points("poudre", n, matiere("poudre", 0, 0, lueur=0.9), oeil, 6)
     ciel = Ciel(r, oeil, 1500, (r.uniform(-0.13, 0.13), 0.29, 0.03))
     soleil((-0.95 if incl > 0 else 0.95, -0.2, -0.3), 2.6)
-    soleil((0, 1, -0.6), 0.12, 1.0)
+    soleil((0, 1, -0.6), 0.5, 1.0)
 
     def image(t):
         def ou(q):
@@ -454,11 +454,11 @@ def tornade(r, oeil):
     na, nz = 256, 220
     ang = np.arange(na) * TAU / na
     zs = H * np.linspace(0, 1, nz) ** 1.15
-    couches = [Forme(f"vent{k}", np.zeros((na * nz, 3)), quadrillage(nz, na, True), matiere(f"vent{k}", 0, 0.8, lueur=0.02, travers=0.7, voile=True)) for k in range(4)]
+    couches = [Forme(f"vent{k}", np.zeros((na * nz, 3)), quadrillage(nz, na, True), matiere(f"vent{k}", 0, 0.55, lueur=0.30, travers=0.45, voile=True)) for k in range(3)]
     # Le socle de poussière et le plafond de nuages tournent plus lentement.
     nr = 90
     rr = np.linspace(0, 1, nr)
-    nuage = [Forme(f"nuage{k}", np.zeros((nr * na, 3)), quadrillage(nr, na, True), matiere(f"nuage{k}", 0, 0.7, travers=0.6, voile=True)) for k in range(2)]
+    nuage = [Forme(f"nuage{k}", np.zeros((nr * na, 3)), quadrillage(nr, na, True), matiere(f"nuage{k}", 0, 0.7, travers=0.6, voile=True)) for k in range(1)]
     socle = Forme("socle", np.zeros((nr * na, 3)), quadrillage(nr, na, True), matiere("socle", 0, 0.8, travers=0.6, voile=True))
     m = 9000
     mz, mr, mp, mv = H * r.uniform(0, 1, m) ** 2.2, r.uniform(0.9, 2.3, m), r.uniform(0, TAU, m), r.integers(1, 4, m)
@@ -466,7 +466,7 @@ def tornade(r, oeil):
     debris = Points("debris", m, matiere("debris", 0, 0, lueur=0.45), oeil, 6)
     lampe((-26 * sens, 26, 20), (0, D, 11), 7, 5200)
     lampe((22 * sens, 60, 24), (0, D, 14), 8, 2000)
-    lampe((0, -4, 7), (0, 10, 0), 6, 420)
+    lampe((0, -4, 7), (0, 10, 0), 6, 1300)
 
     def image(t):
         for k, c in enumerate(couches):
@@ -478,7 +478,7 @@ def tornade(r, oeil):
             ra = rayon(z, k) * (0.86 + 0.3 * gros)
             o = centre(z, t)
             pts = o + np.stack([np.cos(angle) * ra, np.sin(angle) * ra, 0 * z], -1)
-            al = marche(0.30, 0.78, tex * 0.6 + gros * 0.5) * (0.85, 0.6, 0.45, 0.32)[k]
+            al = marche(0.36, 0.72, tex * 0.75 + gros * 0.3) * (0.95, 0.7, 0.5)[k]
             c.placer(pts.reshape(-1, 3), (al * marche(1.0, 0.86, z / H)).ravel())
         q, th = np.meshgrid(rr, ang, indexing="ij")
         for k, c in enumerate(nuage):
@@ -492,7 +492,7 @@ def tornade(r, oeil):
         angle, ra = sens * (th + TAU * 2 * t), 0.7 + 5.2 * q
         o = centre(np.array(0.0), t)
         socle.placer(np.stack([o[0] + np.cos(angle) * ra, o[1] + np.sin(angle) * ra, 2.6 * np.sin(np.pi * q ** 0.6) * tex + 0.15], -1).reshape(-1, 3),
-                     (marche(0.25, 0.8, tex) * np.sin(np.pi * q) * 0.75).ravel())
+                     (marche(0.35, 0.85, tex) * np.sin(np.pi * q) * 0.5).ravel())
         z = np.clip(mz + monte * np.sin(TAU * t + mp), 0.05, H)
         ra, an = rayon(z, 1) * mr + 1.2 * np.exp(-z / 3) * mr, sens * (mp + TAU * mv * t)
         pos = centre(z, t) + np.stack([np.cos(an) * ra, np.sin(an) * ra, 0 * z], -1)
@@ -857,7 +857,7 @@ def pluie(r, oeil):
     x, y, base = terrain(lambda x, y: x * 0, 2.6, 60, 0.32, a, b)
     X, Y = base[:, 0], base[:, 1]
     etang = Forme("etang", base, quadrillage(a, b), eau(0.08))
-    lampe((0, 120, 45), (0, 10, 0), 60, 5500)
+    lampe((0, 120, 45), (0, 10, 0), 60, 1500)
     n = 520
     gy = 2.8 * (34 / 2.8) ** r.uniform(0, 1, n)
     gx, gp = r.uniform(-1, 1, n) * (0.26 * gy + 0.4), r.uniform(0, 1, n)
@@ -910,7 +910,7 @@ def pluie(r, oeil):
     gouttes = Points("gouttes", m, matiere("goutte", 0, 0, lueur=0.32), oeil, 6)
     eclats = Points("eclats", n * 5, matiere("eclat", 2, 0, lueur=0.8), oeil, 6)
     ea, ev, eh = r.uniform(0, TAU, (n, 5)), r.uniform(0.15, 0.55, (n, 5)), r.uniform(0.9, 1.9, (n, 5))
-    lampe((-5, 20, 11), (0, 8, 0), 5, 1500)
+    lampe((-5, 20, 11), (0, 8, 0), 5, 700)
     lampe((6, 13, 7), (0, 7, 0.3), 3, 260)
     lampe((-3, -1, 5), (0, 5.5, 0.2), 3, 160)
     # Le ciel se reflète dans l'eau : une lueur douce et des étoiles.

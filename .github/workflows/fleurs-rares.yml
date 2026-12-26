@@ -6,12 +6,13 @@ name: Vidéos fleurs rares
 
 on:
   schedule:
-    # Chaque jour à 0 h GMT : 15 vidéos, publiées ensuite sur TikTok toutes les 1 h 36.
+    # Chaque jour à 0 h GMT, du 27 décembre au 2 janvier : 100 vidéos en tout, publiées sur TikTok
+    # toutes les 1 h 40 min 48 s. En dehors de cette semaine, le lancement s'arrête aussitôt.
     - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       fleur:
-        description: "Fleur, ou « collection » : les dix vidéos de fleurs-rares/collection.json"
+        description: "Fleur ou décor ; « collection » : les dix vidéos de collection.json ; « essai » : un test court par décor"
         required: true
         default: collection
         type: choice
@@ -24,6 +25,17 @@ on:
           - liane-de-jade
           - camelia-middlemist
           - lycoris
+          - pluie
+          - neige
+          - tornade
+          - desert
+          - mer
+          - aurore-boreale
+          - volcan
+          - meduses
+          - foret
+          - automne
+          - essai
       couleurs:
         description: "Couleurs d'une fleur seule : galaxie, braise, glacier, aurore, crepuscule, emeraude, opale, rubis, neon, lune, rouge, violet, blanc, bleu, turquoise, rose, or, vert, noir (ou « toutes »)"
         required: true
@@ -46,7 +58,7 @@ on:
         required: true
         default: 4k
         type: choice
-        options: [4k, full-hd]
+        options: [4k, full-hd, essai]
       boucles:
         description: "Nombre de boucles de 5 secondes"
         required: true
@@ -63,7 +75,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: fleurs-rares
+  # Un essai à la main ne retarde pas la fabrication de la nuit.
+  group: fleurs-rares-${{ github.event_name }}
   cancel-in-progress: false
 
 env:
@@ -81,32 +94,38 @@ jobs:
     outputs:
       parties: ${{ steps.regie.outputs.parties }}
       videos: ${{ steps.regie.outputs.videos }}
+      vide: ${{ steps.regie.outputs.vide }}
     steps:
       - uses: actions/checkout@v6
       - name: Contrôler les choix
         id: regie
         env:
-          FLEUR: ${{ inputs.fleur || 'quotidien' }}
+          FLEUR: ${{ inputs.fleur || 'semaine' }}
           AMBIANCE: ${{ inputs.ambiance }}
           COULEURS: ${{ inputs.couleurs || 'bleu, violet, rouge' }}
           VARIATION: ${{ inputs.variation || '1' }}
         run: python3 fleurs-rares/regie.py
-      - name: Créer les dossiers sur MEGA
+      - name: Ouvrir l'accès MEGA
+        if: steps.regie.outputs.vide == 'false'
         env:
           MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
           MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
         run: bash fleurs-rares/mega.sh
       # Créés d'avance : MEGA accepte les doublons si plusieurs machines les créent en même temps.
-      - env:
+      - name: Créer les dossiers sur MEGA
+        if: steps.regie.outputs.vide == 'false'
+        env:
           DOSSIERS: ${{ steps.regie.outputs.dossiers }}
         run: |
           rclone mkdir mega:videos/fleurs-rares/a-publier
           rclone mkdir mega:videos/fleurs-rares/publiees
+          rclone mkdir "mega:videos/teste videos de la semaine"
           for d in $DOSSIERS; do rclone mkdir "mega:$EN_COURS/$d"; done
 
   rendu:
     name: ${{ matrix.partie.dossier }}, images ${{ matrix.partie.images }}
     needs: preparation
+    if: needs.preparation.outputs.vide == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     strategy:
@@ -147,7 +166,7 @@ jobs:
   montage:
     name: Vidéo ${{ matrix.video.fleur }} ${{ matrix.video.ambiance }} ${{ matrix.video.couleur }}
     needs: [preparation, rendu]
-    if: ${{ !cancelled() && needs.preparation.result == 'success' }}
+    if: ${{ !cancelled() && needs.preparation.outputs.vide == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -161,7 +180,7 @@ jobs:
       COULEUR: ${{ matrix.video.couleur }}
       DOSSIER: ${{ matrix.video.dossier }}
       MUSIQUE: ${{ matrix.video.musique }}
-      CRENEAU: ${{ matrix.video.creneau }}
+      RANGEMENT: ${{ matrix.video.rangement }}
     steps:
       - uses: actions/checkout@v6
       - name: Installer FFmpeg et l'accès MEGA
@@ -178,8 +197,7 @@ jobs:
           ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate:format=duration,size,bit_rate -of compact final.mp4
       - name: Déposer la vidéo finie sur MEGA, horodatée
         run: |
-          # Une vidéo du jour part dans la file d'attente, avec son heure de publication devant le nom.
-          cible="videos/fleurs-rares/${CRENEAU:+a-publier/${CRENEAU}_}${FLEUR}_${COULEUR}_${AMBIANCE}_${FORMAT}_${QUALITE}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          cible="${RANGEMENT}${FLEUR}_${COULEUR}_${AMBIANCE}_${FORMAT}_${QUALITE}_$(date -u +%Y%m%d-%H%M%S).mp4"
           rclone copyto final.mp4 "mega:$cible"
           rclone lsf "mega:$cible" >/dev/null
           echo "Vidéo déposée : $cible" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -188,8 +206,8 @@ jobs:
 
   envoi:
     name: Publication
-    needs: montage
+    needs: [preparation, montage]
     # Même si une vidéo manque, les autres partent.
-    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.preparation.outputs.vide == 'false' }}
     uses: ./.github/workflows/fleurs-rares-buffer.yml
     secrets: inherit
