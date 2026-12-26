@@ -1,0 +1,39 @@
+name: Essai des décors
+on:
+  push:
+    branches: [claude/project-thread-p6col8]
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        decors: ["mer desert neige", "tornade aurore-boreale volcan", "meduses foret", "automne pluie"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 >/dev/null
+          python -m pip install --quiet bpy==5.3.1 opencv-python-headless
+      - env:
+          DECORS: ${{ matrix.decors }}
+        run: |
+          cd fleurs-rares
+          for d in $DECORS; do
+            mkdir -p b; rm -f b/*
+            s=$(date +%s)
+            python scene.py --fleur $d --graine 1 --images 40 --echelle 0.5 --echantillons 32 --sortie b 2>&1 | grep -E "Error|error|line|prête" || true
+            echo "$d : $(($(date +%s) - s)) s"
+            python - $d <<'P'
+          import sys, base64, cv2, couleurs as c
+          d = sys.argv[1]
+          p = {"mer": "aurore", "desert": "or", "neige": "bleu", "tornade": "crepuscule", "aurore-boreale": "aurore", "volcan": "braise", "meduses": "galaxie", "foret": "emeraude", "automne": "braise", "pluie": "neon"}[d]
+          i = c.peindre(c.lire("b/brut-0040.png"), c.PALETTES[p], 0)[:, :, ::-1]
+          print("IMG", d, base64.b64encode(cv2.imencode(".jpg", i, [1, 80])[1]).decode())
+          P
+          done

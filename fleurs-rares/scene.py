@@ -17,6 +17,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleurs  # noqa: E402
+import nature  # noqa: E402
 
 IPS = 30
 BOUCLE = 150  # 5 secondes
@@ -160,6 +161,74 @@ def bpy_euler(direction):
     return Vector(direction).to_track_quat("-Z", "Y").to_euler()
 
 
+def camera(sc, fmt, qualite, position, inclinaison, nettete, ouverture):
+    """Pose la caméra et rend la moitié de la hauteur et de la largeur vues à un mètre."""
+    largeur, hauteur = FORMATS[fmt]
+    cd = bpy.data.cameras.new("camera")
+    cam = bpy.data.objects.new("camera", cd)
+    cam.location, cam.rotation_euler = position, (math.pi / 2 + math.radians(inclinaison), 0, 0)
+    bpy.context.collection.objects.link(cam)
+    sc.camera = cam
+    demi_h = 0.253 if fmt == "horizontal" else 0.40
+    cd.sensor_fit = "VERTICAL"
+    cd.sensor_height = 24
+    cd.lens = 12 / demi_h
+    cd.clip_end = 2000
+    cd.dof.use_dof = True
+    cd.dof.focus_distance = nettete
+    cd.dof.aperture_fstop = ouverture
+    return demi_h, demi_h * largeur / hauteur
+
+
+def regler(sc, fmt, qualite, echantillons, echelle):
+    """Nuit noire et réglages du calcul."""
+    monde = bpy.data.worlds.new("nuit")
+    sc.world = monde
+    monde.use_nodes = True
+    fond = next(x for x in monde.node_tree.nodes if x.type == "BACKGROUND")
+    fond.inputs["Color"].default_value = (0, 0, 0, 1)
+
+    agrandir, rayons = QUALITES[qualite]
+    largeur, hauteur = (agrandir * x for x in FORMATS[fmt])
+    sc.frame_start, sc.frame_end = 0, BOUCLE - 1
+    rd = sc.render
+    rd.engine = "CYCLES"
+    rd.fps = IPS
+    rd.resolution_x, rd.resolution_y = largeur, hauteur
+    rd.resolution_percentage = round(100 * echelle)
+    rd.use_motion_blur = True
+    rd.motion_blur_shutter = 0.4
+    rd.use_persistent_data = True
+    cy = sc.cycles
+    cy.device = "CPU"
+    cy.samples = echantillons or rayons
+    cy.use_adaptive_sampling = True
+    cy.adaptive_threshold = 0.02
+    cy.use_denoising = True
+    cy.denoiser = "OPENIMAGEDENOISE"
+    cy.max_bounces, cy.diffuse_bounces, cy.glossy_bounces, cy.transmission_bounces = 4, 3, 1, 3
+    cy.sample_clamp_indirect = 4
+    cy.caustics_reflective = cy.caustics_refractive = False
+    sc.view_settings.view_transform = "Standard"
+    rd.image_settings.file_format = "PNG"
+    rd.image_settings.color_mode = "RGB"
+    rd.image_settings.color_depth = "16"
+    rd.image_settings.compression = 15
+
+
+def creer_decor(decor, fmt, graine, qualite, echantillons, echelle):
+    """Un décor de nature.py : tout est replacé à chaque image, sans clé d'animation."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    _, oeil, inclinaison, nettete, ouverture = nature.DECORS[decor]
+    camera(sc, fmt, qualite, oeil, inclinaison, nettete, ouverture)
+    image = nature.construire(decor, graine)
+    regler(sc, fmt, qualite, echantillons, echelle)
+    sc.render.use_motion_blur = False
+    sc.cycles.transparent_max_bounces = 24
+    return lambda i: image(i / BOUCLE)
+
+
 def creer(espece, fmt, graine, qualite, echantillons, echelle, ambiance="champ"):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
@@ -169,23 +238,10 @@ def creer(espece, fmt, graine, qualite, echantillons, echelle, ambiance="champ")
     pend = info.get("pend", False)
     solo = ambiance == "solo"
     places = (PLACES_SOLO_PEND if pend else PLACES_SOLO) if solo else (PLACES_PEND if pend else PLACES)
-    agrandir, rayons = QUALITES[qualite]
-    largeur, hauteur = (agrandir * x for x in FORMATS[fmt])
+    agrandir = QUALITES[qualite][0]
 
     # Caméra basse, comme allongé dans le champ.
-    cd = bpy.data.cameras.new("camera")
-    cam = bpy.data.objects.new("camera", cd)
-    cam.location, cam.rotation_euler = CAMERA, (math.pi / 2, 0, 0)
-    bpy.context.collection.objects.link(cam)
-    sc.camera = cam
-    demi_h = 0.253 if fmt == "horizontal" else 0.40
-    demi_l = demi_h * largeur / hauteur
-    cd.sensor_fit = "VERTICAL"
-    cd.sensor_height = 24
-    cd.lens = 12 / demi_h
-    cd.dof.use_dof = True
-    cd.dof.focus_distance = 9.0
-    cd.dof.aperture_fstop = 0.4
+    demi_h, demi_l = camera(sc, fmt, qualite, CAMERA, 0.0, 9.0, 0.4)
 
     petale = materiau("petale", 0, 0.1, 0.05, 0.55)
     tige = materiau("tige", 1, 0.12, 0.0, 0.15)
@@ -289,42 +345,13 @@ def creer(espece, fmt, graine, qualite, echantillons, echelle, ambiance="champ")
         lampe("lune", (-3.5, 7, 9.5), (0, 0, 2.6), 3.5, 1500)
         lampe("contre", (6, 5, 5.5), (0.5, 0, 2.4), 2.5, 520)
         lampe("devant", (-4.5, -9.5, 6.0), (0, 0, 2.4), 4.0, 190)
-    monde = bpy.data.worlds.new("nuit")
-    sc.world = monde
-    monde.use_nodes = True
-    fond = next(x for x in monde.node_tree.nodes if x.type == "BACKGROUND")
-    fond.inputs["Color"].default_value = (0, 0, 0, 1)
-
-    sc.frame_start, sc.frame_end = 0, BOUCLE - 1
-    rd = sc.render
-    rd.engine = "CYCLES"
-    rd.fps = IPS
-    rd.resolution_x, rd.resolution_y = largeur, hauteur
-    rd.resolution_percentage = round(100 * echelle)
-    rd.use_motion_blur = True
-    rd.motion_blur_shutter = 0.4
-    rd.use_persistent_data = True
-    cy = sc.cycles
-    cy.device = "CPU"
-    cy.samples = echantillons or rayons
-    cy.use_adaptive_sampling = True
-    cy.adaptive_threshold = 0.02
-    cy.use_denoising = True
-    cy.denoiser = "OPENIMAGEDENOISE"
-    cy.max_bounces, cy.diffuse_bounces, cy.glossy_bounces, cy.transmission_bounces = 4, 3, 1, 3
-    cy.sample_clamp_indirect = 4
-    cy.caustics_reflective = cy.caustics_refractive = False
-    sc.view_settings.view_transform = "Standard"
-    rd.image_settings.file_format = "PNG"
-    rd.image_settings.color_mode = "RGB"
-    rd.image_settings.color_depth = "16"
-    rd.image_settings.compression = 15
-    return sc
+    regler(sc, fmt, qualite, echantillons, echelle)
+    return sc.frame_set
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--fleur", required=True, choices=sorted(fleurs.ESPECES))
+    ap.add_argument("--fleur", required=True, choices=sorted([*fleurs.ESPECES, *nature.DECORS]))
     ap.add_argument("--format", default="vertical", choices=sorted(FORMATS))
     ap.add_argument("--ambiance", default="champ", choices=["champ", "solo"])
     ap.add_argument("--graine", type=int, default=1)
@@ -339,12 +366,16 @@ def main():
         numeros = range(debut, fin, pas)
     else:
         numeros = [int(x) for x in a.images.split(",")]
-    sc = creer(a.fleur, a.format, a.graine, a.qualite, a.echantillons, a.echelle, a.ambiance)
+    if a.fleur in nature.DECORS:
+        placer = creer_decor(a.fleur, a.format, a.graine, a.qualite, a.echantillons, a.echelle)
+    else:
+        placer = creer(a.fleur, a.format, a.graine, a.qualite, a.echantillons, a.echelle, a.ambiance)
+    sc = bpy.context.scene
     for i in numeros:
         fichier = Path(a.sortie).resolve() / f"brut-{i:04d}.png"
         if fichier.is_file():
             continue
-        sc.frame_set(i)
+        placer(i)
         sc.render.filepath = str(fichier)
         bpy.ops.render.render(write_still=True)
         print(f"image {i} prête", flush=True)
