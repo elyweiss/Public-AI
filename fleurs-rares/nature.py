@@ -292,9 +292,11 @@ def mer(r, oeil):
             ondes.append((n, k * math.cos(d), k * math.sin(d), haut * r.uniform(0.6, 1.3) / math.sqrt(nombre / 3), r.uniform(0, TAU), k))
     loin = y.ravel()
     ecume = lire(bruit(r, 512, 1.1), x.ravel() / 7, y.ravel() / 7)
-    forme = Forme("mer", base, quadrillage(a, b), eau(0.09))
-    lampe((-14, 60, 26), (0, 8, 0), 9, 26000)
-    lampe((8, -6, 9), (0, 14, 0), 6, 700)
+    forme = Forme("mer", base, quadrillage(a, b), eau(0.15))
+    # Un grand halo bas sur l'horizon : chaque vague en renvoie un morceau.
+    lampe((0, 230, 48), (0, 20, 0), 120, 330000)
+    lampe((-60, 90, 30), (0, 15, 0), 30, 60000)
+    lampe((8, -6, 14), (0, 16, 0), 8, 1500)
     ciel = Ciel(r, oeil, 700, (r.uniform(-0.12, 0.12), 0.25, 0.045))
 
     def image(t):
@@ -307,7 +309,7 @@ def mer(r, oeil):
             p[:, 0] -= 0.85 * f * kx / k * s
             p[:, 1] -= 0.85 * f * ky / k * s
             serre += f * k * c
-        forme.placer(p, 0.12 * marche(-0.2, 1.4, p[:, 2]) + 2.4 * marche(0.34, 0.95, serre) * marche(0.25, 0.8, ecume))
+        forme.placer(p, 0.25 * marche(-0.8, 1.6, p[:, 2]) + 1.3 * marche(0.34, 0.95, serre) * marche(0.25, 0.8, ecume))
         ciel(t)
     return image
 
@@ -339,7 +341,7 @@ def desert(r, oeil):
     haut, ph, vague = r.uniform(0.05, 0.9, n), r.uniform(0, 1, n), r.uniform(0, TAU, n)
     poudre = Points("poudre", n, matiere("poudre", 0, 0, lueur=0.9), oeil, 6)
     ciel = Ciel(r, oeil, 1500, (r.uniform(-0.13, 0.13), 0.29, 0.03))
-    soleil((0.9 if incl > 0 else -0.9, -0.15, -0.36), 4.0)
+    soleil((0.9 if incl > 0 else -0.9, -0.1, -0.27), 1.9)
     soleil((0, 1, -0.6), 0.12, 1.0)
 
     def image(t):
@@ -347,8 +349,8 @@ def desert(r, oeil):
             q = (q + ph) % 1
             return depart + np.stack([dx * q, 0.5 * q * np.sin(vague), haut * q ** 0.7 + 0.12 * np.sin(6 * q + vague) * q], -1), q
         p1, q = ou(t)
-        trait = np.stack([dx, 0.5 * np.sin(vague), haut * 0.5], -1) * 0.035
-        poudre.placer(p1, 0.0004 * dist, 0.35 * np.sin(np.pi * q) ** 1.5, trait)
+        trait = np.stack([dx, 0.5 * np.sin(vague), haut * 0.5], -1) * 0.12
+        poudre.placer(p1, 0.00022 * dist, 0.22 * np.sin(np.pi * q) ** 1.5, trait)
         ciel(t)
     return image
 
@@ -461,9 +463,9 @@ def tornade(r, oeil):
     m = 9000
     mz, mr, mp, mv = H * r.uniform(0, 1, m) ** 2.2, r.uniform(0.9, 2.3, m), r.uniform(0, TAU, m), r.integers(1, 4, m)
     monte = r.uniform(0, 1.6, m)
-    debris = Points("debris", m, matiere("debris", 0, 0, lueur=0.8), oeil, 6)
-    lampe((-26 * sens, 26, 20), (0, D, 11), 9, 46000)
-    lampe((22 * sens, 60, 24), (0, D, 14), 10, 26000)
+    debris = Points("debris", m, matiere("debris", 0, 0, lueur=0.45), oeil, 6)
+    lampe((-26 * sens, 26, 20), (0, D, 11), 7, 5200)
+    lampe((22 * sens, 60, 24), (0, D, 14), 8, 2000)
     lampe((0, -4, 7), (0, 10, 0), 6, 420)
 
     def image(t):
@@ -533,13 +535,13 @@ def aurore(r, oeil):
     rideaux = []
     for k in range(4):
         nu, nv = 900, 26
-        f = Forme(f"rideau{k}", np.zeros((nv * nu, 3)), quadrillage(nv, nu), matiere(f"rideau{k}", 0, 0, lueur=1.0, voile=True))
+        f = Forme(f"rideau{k}", np.zeros((nv * nu, 3)), quadrillage(nv, nu), matiere(f"rideau{k}", 0, 0, lueur=3.6, voile=True))
         rideaux.append((f, r.uniform(0, TAU, 4), 225 + 32 * k, r.uniform(0.35, 0.6) * r.choice([-1, 1]), r.uniform(-25, 25), 30 + 22 * k))
     rayures = bruit(r, 8, 0.75, 4096)[3]
     rayures = np.tile(rayures, (2, 1))
     ciel = Ciel(r, oeil, 1500, force=1.8, bas=0.05)
     soleil((0.5, 0.55, -0.55), 0.5, 0.2)
-    lampe((0, 160, 95), (0, 95, 5), 60, 170000)
+    lampe((0, 160, 95), (0, 95, 5), 60, 60000)
     lampe((-3, -2, 4), (0, 5, 0), 3, 55)
 
     def image(t):
@@ -554,7 +556,7 @@ def aurore(r, oeil):
             force = (0.25 + 0.75 * q) * (0.35 + 0.65 * r2) * (0.55 + 0.45 * np.sin(6 * u + ph[2] - TAU * t)) * marche(1, 0.7, np.abs(u))
             profil = marche(0, 0.09, v) * np.exp(-3.1 * v)
             pts = np.stack([np.tile(cx, (26, 1)), np.tile(cy, (26, 1)), bas + v[:, None] * hauteur], -1)
-            f.placer(pts.reshape(-1, 3), np.clip(1.15 * force[None] * profil[:, None], 0, 1).ravel())
+            f.placer(pts.reshape(-1, 3), np.clip(1.5 * force[None] * profil[:, None], 0, 1).ravel())
         z = sum(h * np.sin(kx * base[:, 0] + ky * base[:, 1] + TAU * n * t + ph) for n, kx, ky, h, ph in rides)
         p = base.copy()
         p[:, 2] = z * np.exp(-base[:, 1] / 30)
@@ -594,8 +596,8 @@ def volcan(r, oeil):
     m, na = 130, 200
     tex = [bruit(r, 256, 1.6) for _ in range(3)]
     fumee = [Forme(f"fumee{k}", np.zeros((m * na, 3)), quadrillage(m, na, True), matiere(f"fumee{k}", 0, 0.7, travers=0.7, voile=True)) for k in range(3)]
-    lampe((0, D, S + 1.5), (0, D, S + 20), 5, 9000)
-    lampe((-30, 30, 40), (0, D, 8), 12, 16000)
+    lampe((0, D, S + 1.5), (0, D, S + 20), 5, 2600)
+    lampe((-30, 30, 40), (0, D, 8), 12, 9000)
     ciel = Ciel(r, oeil, 900, force=1.6, bas=0.12)
     derive = r.choice([-1, 1])
 
@@ -609,7 +611,7 @@ def volcan(r, oeil):
         lum = np.clip(1.25 - age / duree, 0, 1) * marche(0, 0.12, age)
         cache = pos[:, 2] < sol + 0.05
         pos[cache, 2] = sol[cache] - 3
-        etincelles.placer(pos, 0.045, lum, v * 0.035)
+        etincelles.placer(pos, 0.04, lum, v * 0.05)
         s, th = np.meshgrid(np.linspace(0, 1, m), np.arange(na) * TAU / na, indexing="ij")
         for k, f in enumerate(fumee):
             g = lire(tex[k], th / TAU, 1.0 * s - t)
@@ -752,14 +754,14 @@ def foret(r, oeil):
     for k, d in enumerate((10, 15, 21, 29, 40)):
         u, v = np.meshgrid(np.linspace(-1, 1, 90), np.linspace(0, 1, 60), indexing="ij")
         q = np.stack([u * 0.34 * d, np.full_like(u, d), v * 0.6 * d - 0.6], -1).reshape(-1, 3)
-        nappes.append((Forme(f"brume{k}", q, quadrillage(90, 60), matiere(f"brume{k}", 0, 0, lueur=0.16 + 0.05 * k, voile=True)), q, u, v, bruit(r, 128, 1.9)))
+        nappes.append((Forme(f"brume{k}", q, quadrillage(90, 60), matiere(f"brume{k}", 0, 0, lueur=0.30 + 0.08 * k, voile=True)), q, u, v, bruit(r, 128, 1.9)))
     n = 420
     d = 2.8 + 22 * r.uniform(0, 1, n) ** 1.3
     x0, z0, ph = r.uniform(-1, 1, n) * 0.25 * d, r.uniform(0.0, 0.42, n) * d ** 0.85 - 0.1, r.uniform(0, TAU, (n, 4))
     tours = r.integers(1, 4, n)
     lucioles = Points("lucioles", n, matiere("luciole", 2, 0, lueur=9.0), oeil)
-    lampe((-7, 34, 17), (0, 9, 0), 5, 9000)
-    lampe((5, -1, 6), (0, 6, 0), 4, 190)
+    lampe((-7, 34, 17), (0, 9, 0), 7, 42000)
+    lampe((5, -1, 6), (0, 6, 0), 4, 700)
 
     def image(t):
         for f, q, u, v, tex in nappes:
@@ -773,9 +775,13 @@ def foret(r, oeil):
 
 def erable(r):
     """Une feuille d'érable, bosselée, de taille 1."""
-    pointes = [(0, 0.0), (0.10, 0.30), (0.42, 0.10), (0.36, 0.34), (0.66, 0.50), (0.46, 0.60), (0.50, 0.86), (0.24, 0.72), (0.16, 0.92), (0, 1.25)]
-    c = np.array(pointes + [(-a, b) for a, b in pointes[-2:0:-1]])
-    c = np.concatenate([np.linspace(c[i], c[(i + 1) % len(c)], 5)[:-1] for i in range(len(c))])
+    th = np.linspace(-np.pi / 2, 1.5 * np.pi, 97)[:-1]
+    ra = np.full(len(th), 0.30)
+    for angle, lg, large in ((90, 1.0, 0.36), (42, 0.86, 0.33), (138, 0.86, 0.33), (-4, 0.56, 0.30), (184, 0.56, 0.30)):
+        ecart = np.abs((th - math.radians(angle) + np.pi) % TAU - np.pi)
+        ra = np.maximum(ra, 0.30 + (lg - 0.30) * np.maximum(1 - ecart / large, 0) ** 1.15)
+    ra += 0.05 * np.abs(np.sin(9 * th)) * marche(0.32, 0.5, ra) - 0.12 * np.exp(-((th + np.pi / 2) / 0.25) ** 2)
+    c = np.stack([ra * np.cos(th) * 0.72, 0.45 + ra * np.sin(th) * 0.72], -1)
     centre, couches = np.array([0, 0.45]), 6
     p = np.stack([centre + (c - centre) * f for f in np.linspace(0.02, 1, couches)])
     z = 0.10 * np.sin(3.2 * p[..., 0] + r.uniform(0, 6)) + 0.16 * p[..., 0] ** 2 + 0.05 * np.sin(9 * np.abs(p[..., 0]) + 7 * p[..., 1])
@@ -824,9 +830,9 @@ def automne(r, oeil):
     pd = 3 + 11 * r.uniform(0, 1, n)
     px, pz, ph = r.uniform(-1, 1, n) * 0.24 * pd, oeil[2] + r.uniform(-1, 1, n) * 0.4 * pd, r.uniform(0, TAU, (n, 3))
     poussiere = Points("poussiere", n, matiere("poussiere", 2, 0, lueur=2.4), oeil)
-    lampe((-4.5, 13, 9), (0, 7, 2.5), 3.5, 2100)
-    lampe((5.5, 12, 3), (0, 7, 2), 3, 900)
-    lampe((-3.5, -2, 5), (0, 7, 3), 4, 260)
+    lampe((-4.5, 13, 9), (0, 7, 2.5), 3.5, 620)
+    lampe((5.5, 12, 3), (0, 7, 2), 3, 260)
+    lampe((-3.5, -2, 5), (0, 7, 3), 4, 130)
 
     def image(t):
         p = np.empty((nombre, m, 3))
@@ -850,13 +856,14 @@ def pluie(r, oeil):
     a, b = 1000, 560
     x, y, base = terrain(lambda x, y: x * 0, 2.6, 60, 0.32, a, b)
     X, Y = base[:, 0], base[:, 1]
-    etang = Forme("etang", base, quadrillage(a, b), eau(0.05))
+    etang = Forme("etang", base, quadrillage(a, b), eau(0.08))
+    lampe((0, 120, 45), (0, 10, 0), 60, 45000)
     n = 520
     gy = 2.8 * (34 / 2.8) ** r.uniform(0, 1, n)
     gx, gp = r.uniform(-1, 1, n) * (0.26 * gy + 0.4), r.uniform(0, 1, n)
     rides = [(int(k), r.uniform(-1.5, 1.5) * k, r.uniform(-1, 1) * 1.5 * k, 0.006 / k, r.uniform(0, TAU)) for k in r.integers(1, 5, 14)]
     # Fleurs et feuilles flottantes.
-    petale = matiere("petale", 0, 0.5, travers=0.6, lueur=0.22, reflet=0.05)
+    petale = matiere("petale", 0, 0.5, travers=0.6, lueur=0.03, reflet=0.05)
     coeur = matiere("coeur", 2, 0.3, lueur=0.9)
     feuille = matiere("nenuphar", 1, 0.55, reflet=0.25, rugosite=0.25, nuit=0.03)
     flottants = []
@@ -900,11 +907,11 @@ def pluie(r, oeil):
     pd = 2.2 + 24 * r.uniform(0, 1, m) ** 1.4
     px, pp, pv = r.uniform(-1, 1, m) * (0.25 * pd + 0.3), r.uniform(0, 1, m), r.integers(3, 6, m)
     haut = 0.46 * pd + 2.0
-    gouttes = Points("gouttes", m, matiere("goutte", 0, 0, lueur=0.55), oeil, 6)
-    eclats = Points("eclats", n * 5, matiere("eclat", 2, 0, lueur=1.3), oeil, 6)
+    gouttes = Points("gouttes", m, matiere("goutte", 0, 0, lueur=0.32), oeil, 6)
+    eclats = Points("eclats", n * 5, matiere("eclat", 2, 0, lueur=0.8), oeil, 6)
     ea, ev, eh = r.uniform(0, TAU, (n, 5)), r.uniform(0.15, 0.55, (n, 5)), r.uniform(0.9, 1.9, (n, 5))
-    lampe((-5, 20, 11), (0, 8, 0), 5, 4200)
-    lampe((6, 13, 7), (0, 7, 0.3), 3, 900)
+    lampe((-5, 20, 11), (0, 8, 0), 5, 1500)
+    lampe((6, 13, 7), (0, 7, 0.3), 3, 260)
     lampe((-3, -1, 5), (0, 5.5, 0.2), 3, 160)
     # Le ciel se reflète dans l'eau : une lueur douce et des étoiles.
     ciel = Ciel(r, oeil, 500, (r.uniform(-0.12, 0.12), 0.27, 0.04))
@@ -933,7 +940,7 @@ def pluie(r, oeil):
         gouttes.placer(pos, 0.0016 + 0.0002 * pd, 0.8, np.tile([vent, 0, 1.0], (m, 1)) * (0.022 * pv * haut)[:, None])
         s = age[:, None] * 5
         vol = np.stack([gx[:, None] + np.cos(ea) * ev * s, gy[:, None] + np.sin(ea) * ev * s, eh * s - 4.9 * s ** 2], -1).reshape(-1, 3)
-        eclats.placer(np.where(vol[:, 2:] < 0, vol - [0, 0, 5], vol), 0.0035 + 0.0003 * np.repeat(gy, 5), 0.8)
+        eclats.placer(np.where(vol[:, 2:] < 0, vol - [0, 0, 5], vol), 0.002 + 0.0002 * np.repeat(gy, 5), 0.8)
         ciel(t)
     return image
 
