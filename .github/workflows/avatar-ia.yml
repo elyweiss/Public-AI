@@ -1,0 +1,127 @@
+name: Avatar IA
+
+# Une IA vidéo libre (Wan 2.2) anime une photo de l'avatar. La photo et les scènes viennent du dépôt privé, dossier avatar-ia/.
+# Les journaux de ce dépôt public sont lisibles par tous : aucune étape n'affiche le texte.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenes:
+        description: "Scènes à fabriquer, séparées par des espaces"
+        required: false
+        default: "marche-hd salut-hd"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avatar-ia-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  MOTEUR: 0a45f1ec4c4dde81ac8fe1b231bed42756498649
+
+jobs:
+  moteur:
+    name: Préparer le moteur vidéo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      scenes: ${{ steps.liste.outputs.scenes }}
+    steps:
+      - id: liste
+        env:
+          SCENES: ${{ inputs.scenes }}
+        run: |
+          [[ "$SCENES" =~ ^[a-z0-9\ -]+$ ]] || { echo "::error::noms de scènes invalides"; exit 1; }
+          echo "scenes=$(jq -cn --arg s "$SCENES" '$s | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v5
+        with:
+          path: moteur
+          key: sd-cli-avx2-${{ env.MOTEUR }}
+      - name: Compiler stable-diffusion.cpp
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git init -q sdc && cd sdc
+          git remote add origin https://github.com/leejet/stable-diffusion.cpp
+          GIT_LFS_SKIP_SMUDGE=1 git fetch -q --depth 1 origin "$MOTEUR" && git checkout -q FETCH_HEAD
+          git submodule update -q --init --depth 1 ggml
+          # Même programme pour toutes les machines de GitHub : AVX2, sans réglage propre à celle-ci.
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSD_WEBP=OFF -DSD_WEBM=OFF \
+            -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON >/dev/null
+          cmake --build build -j"$(nproc)" --target sd-cli | tail -1
+          mkdir -p ../moteur && cp build/bin/sd-cli ../moteur/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avatar-ia-moteur
+          path: moteur
+          retention-days: 1
+          if-no-files-found: error
+
+  video:
+    name: Scène ${{ matrix.scene }}
+    needs: moteur
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: ${{ fromJSON(needs.moteur.outputs.scenes) }}
+    env:
+      SCENE: ${{ matrix.scene }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Récupérer le dépôt privé
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+          sparse-checkout: avatar-ia
+      - uses: actions/download-artifact@v7
+        with:
+          name: avatar-ia-moteur
+          path: moteur
+      - name: Installer FFmpeg et télécharger l'IA vidéo
+        run: |
+          chmod +x moteur/sd-cli
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install --quiet --break-system-packages numpy opencv-python-headless
+          # De la mémoire en plus, sur le disque, pour les pics.
+          sudo fallocate -l 8G /swap-ia && sudo chmod 600 /swap-ia && sudo mkswap /swap-ia >/dev/null && sudo swapon /swap-ia
+          mkdir -p modeles && cd modeles
+          hf=https://huggingface.co
+          prendre() { curl -fsSL --retry 5 --retry-all-errors -C - -o "$1" "$2"; }
+          prendre wan.gguf "$hf/hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF/resolve/main/Wan2_2-TI2V-5B-Turbo-Q8_0.gguf"
+          prendre umt5.gguf "$hf/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q8_0.gguf"
+          prendre vae.safetensors "$hf/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors"
+          prendre petit-vae.safetensors https://github.com/madebyollin/taehv/raw/refs/heads/main/safetensors/taew2_2.safetensors
+          ls -l; free -h; lscpu | grep 'Model name'; df -h . | tail -1
+      - name: Animer la photo
+        run: bash avatar-ia/fabriquer.sh prive/avatar-ia "$SCENE" moteur/sd-cli modeles sortie
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: avatar-ia-${{ matrix.scene }}
+          path: sortie/*.mp4
+          retention-days: 14
+      - name: Déposer la vidéo sur MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          if [ -z "$MEGA_EMAIL" ] || [ -z "$MEGA_PASSWORD" ]; then
+            echo "::error::secrets MEGA_EMAIL et MEGA_PASSWORD requis"; exit 1
+          fi
+          curl -fsSL --retry 4 https://rclone.org/install.sh | sudo bash >/dev/null
+          RCLONE_CONFIG_MEGA_PASS=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
+          export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
+          cible="videos/avatar-ia/${SCENE}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          rclone copyto "sortie/$SCENE.mp4" "mega:$cible" --retries 6 --retries-sleep 20s
+          rclone lsf "mega:$cible" >/dev/null
+          echo "Vidéo déposée : $cible"

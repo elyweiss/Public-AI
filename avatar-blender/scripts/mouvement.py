@@ -209,18 +209,21 @@ def poser(c, sq):
         P['mollet' + s], P['pied' + s] = g, t
         # bras : épaule, coude et poignet, tenus hors du sweat et de la tête
         P['epaule' + s] = suite('buste', 'epaule' + s)
-        R['epaule' + s] = melange(R['buste'], R['epaule' + s], 0.65)
+        R['epaule' + s] = melange(R['buste'], R['epaule' + s], sq.get('epaule', 0.65))
+        if sq.get('tombant'):  # épaule tombante quand le bras pend, levée quand il monte
+            haut_b = np.sum(app(R['bras' + s], sq['dir']['bras' + s]) * app(R['buste'], np.array([0, 0, 1.0])), 1)
+            R['epaule' + s] = R['buste'] @ axe(np.broadcast_to([0, 1.0, 0], (c.n, 3)), -sg * np.radians(-sq['tombant'] + (sq['tombant'] + 10) * lisse((haut_b + .85) / 1.5))) @ np.swapaxes(R['buste'], 1, 2) @ R['epaule' + s]
         e = P['bras' + s] = suite('epaule' + s, 'bras' + s)
         dehors = app(R['buste'], np.array([sg * 1.0, 0, 0]))
         bas, haut = P['bassin'] - [0, 0, 0.18], P['buste']
         tete = P['tete'] + app(R['tete'], sq['centre_tete'] - J['tete'])
         co = e + app(R['bras' + s], sq['dir']['bras' + s]) * sq['longueur']['bras']
-        co = e + nor(repousse(co, bas, haut, 0.285, dehors) - e) * sq['longueur']['bras']
+        co = e + nor(repousse(co, bas, haut, sq['r_torse'], dehors) - e) * sq['longueur']['bras']
         R['bras' + s] = entre(app(R['bras' + s], sq['dir']['bras' + s]), co - e) @ R['bras' + s]
         po = co + app(R['avant' + s], sq['dir']['avant' + s]) * sq['longueur']['avant']
         for _ in range(2):
-            po = repousse(po, bas, haut, 0.285, dehors)
-            po = repousse(po, tete - [0, 0, 0.02], tete + [0, 0, 0.06], 0.37, dehors)
+            po = repousse(po, bas, haut, sq['r_torse'], dehors)
+            po = repousse(po, tete - [0, 0, 0.02], tete + [0, 0, 0.06], sq['r_tete'], dehors)
         rot = entre(app(R['avant' + s], sq['dir']['avant' + s]), po - co)
         R['avant' + s] = rot @ R['avant' + s]; R['main' + s] = rot @ R['main' + s]
         P['avant' + s] = co; P['main' + s] = suite('avant' + s, 'main' + s)

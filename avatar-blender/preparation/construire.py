@@ -11,6 +11,7 @@ from mathutils import Matrix, Vector
 src, dest = sys.argv[-2:]
 D = json.load(open(src))
 bpy.ops.wm.read_factory_settings(use_empty=True)
+TEE = D.get('tenue') == 'tshirt'  # sinon : sweat à capuche
 B = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)
 arr = lambda s, t='f4': np.frombuffer(base64.b64decode(s), t)
 v3 = lambda p: B @ np.array(p, float)
@@ -25,7 +26,7 @@ def image(nom, octets, couleur=True):
     return im
 
 
-IM = {k: image(k, base64.b64decode(v.split(',')[1]), k.startswith('visage')) for k, v in D['images'].items()}
+IM = {k: image(k, base64.b64decode(v.split(',')[1]), k.startswith(('visage', 'marque'))) for k, v in D['images'].items()}
 
 
 class N:
@@ -107,7 +108,7 @@ for d in D['mailles']:
     if d['nom'] == 'corps':
         Z, L, br = arr(d['a_zone']).reshape(-1, 4), arr(d['a_loc']).reshape(-1, 4), arr(d['a_bras'])
         for i, k in enumerate('xyzw'): attribut(o, 'z' + k, Z[:, i])
-        attribut(o, 'zb', br); attribut(o, 'plis', L[:, 3]); attribut(o, 'loc', L[:, :3], True); attribut(o, 'bas', P[:, 2] - (D['pose']['hanche'][1] - .035))
+        attribut(o, 'zb', br); attribut(o, 'plis', L[:, 3]); attribut(o, 'loc', L[:, :3], True); attribut(o, 'bas', P[:, 2] - D.get('ourlet', D['pose']['hanche'][1] - .035)); attribut(o, 'axe', arr(d['a_axe'] if 'a_axe' in d else d['a_loc']).reshape(len(P), -1)[:, :3], True)
         # là où deux membres se rejoignent, le repère du tissu saute : on y efface le relief pour ne pas dessiner de fausse couture
         E = np.empty(len(o.data.edges) * 2, 'i4'); o.data.edges.foreach_get('vertices', E); E = E.reshape(-1, 2)
         saut = np.linalg.norm(L[E[:, 0], :3] - L[E[:, 1], :3], axis=1) > .03; rac = np.zeros(len(P)); rac[E[saut].ravel()] = 1
@@ -118,12 +119,12 @@ for d in D['mailles']:
         N0 = np.empty(len(P) * 3); o.data.vertices.foreach_get('normal', N0); N0 = N0.reshape(-1, 3)
         yf = 1e3 * np.ones(len(P))
         for i, (t, pr) in enumerate((((.5, .6), .4), ((.115, .086), .2), ((.125, .094), .13), ((.125, .094), .13))):
-            M = {k: v3(v) for k, v in D['motifs'][i].items()}; q = P - M['o']
+            mo = D['motifs'][i]; t, pr = mo.get('t', t), mo.get('pr', pr); M = {k: v3(mo[k]) for k in 'orhf'}; q = P - M['o']
             ok = np.clip((N0 @ M['f'] - .1) / .2, 0, 1) * (np.abs(q @ M['f']) < pr)
             attribut(o, f'uv{i}', np.stack([(q @ M['r']) / t[0] + .5, (q @ M['h']) / t[1] + .5, ok], 1), True)
             if i > 1: q2 = np.hypot(q[:, 0], q[:, 1]); yf = np.where(q2 < np.abs(yf), q2, yf)
         attribut(o, 'semelle', P[:, 2] - (v3(D['motifs'][2]['o'])[2] - .051))
-        m = Mat('corps'); zx, zy, zz, zw, zb = (m.att('z' + k) for k in 'xyzwb'); loc = m.att('loc', 'Vector'); bas, sy = m.att('bas'), m.att('semelle'); lx, ly, lz = m.sep(loc)
+        m = Mat('corps'); zx, zy, zz, zw, zb = (m.att('z' + k) for k in 'xyzwb'); loc = m.att('loc', 'Vector'); bas, sy = m.att('bas'), m.att('semelle'); lx, ly, lz = m.sep(m.att('axe', 'Vector'))
         hm, pm, ch, cv = zx.cou(), zy.cou(), zz.cou(), 1 - zb.cou()
         col = m.mix(peau, COUL['tshirt'], zw.cou() * (1 - hm) * (1 - pm))
         fil = m.bruit(loc, (420, 620, 420), 1); chine = m.bruit(loc, (300, 170, 300), 2); fin = m.bruit(loc, (900, 900, 900), 0); uni = m.att('uni'); fil = fil * uni + .5 * (1 - uni); chine = chine * uni + .5 * (1 - uni)
@@ -132,8 +133,15 @@ for d in D['mailles']:
         cm = hm * (1 - pm) * (1 - cv) * (.075 - zx).cou(); ct = hm * (1 - pm) * cv * (.05 - bas).cou() * (1 - ch); cc = pm * (1 - ch) * (zz + .05).cou()
         ang = lz.op('ARCTAN2', lx); cote = (ang * 46).op('SINE') * (cm + cc) + (ang * 110).op('SINE') * ct; cote = cote * uni
         cout = hm * (1 - pm) * (1 - cv) * (zx - .076).gauss(.0022) * m.att('manche') + hm * cv * (1 - pm) * (bas - .051).gauss(.0022) + pm * (1 - ch) * (zz + .051).gauss(.0022) * m.att('jambe') + hm * (1 - pm) * zw.gauss(.004) * m.att('col')
-        om = 1 - cout * .5
+        if TEE:  # simples ourlets piqués : manches, col et bas
+            cm, ct = cm * 0, ct * 0; cote = (ang * 46).op('SINE') * cc * uni
+            cout = hm * (1 - pm) * (zx - .02).gauss(.0016) + hm * cv * (1 - pm) * (bas - .022).gauss(.0016) + pm * (1 - ch) * (zz + .051).gauss(.0022) * m.att('jambe')
+        om = 1 - cout * (.3 if TEE else .5)
         for i, (mask, coul) in enumerate(((hm * cv * (1 - pm), 'logoSweat'), (pm * cv * (1 - ch), 'logoJaune'), (ch * (1 - (0 - sy).cou()), 'logoJaune'), (ch * (1 - (0 - sy).cou()), 'logoJaune'))):
+            if TEE and i < 2:  # logo en couleurs, posé avant la trame du tissu
+                uv = m.att(f'uv{i}', 'Vector'); t = m.tex(IM['marque'], uv); k = N(m.a, t.outputs[1]) * (m.sep(uv)[2] - .3).cou(.05) * mask; imp = N(m.a, t.outputs[0])
+                col = m.mix(col, m.fois(imp, fil * .25 + .86), k); poche = k * 0; continue
+            if TEE: mask = mask * 0; logos = mask; continue
             uv = m.att(f'uv{i}', 'Vector'); ok = m.sep(uv)[2]; t = m.tex(IM['devant' if i == 0 else 'logo'], uv); s = m.a.nodes.new('ShaderNodeSeparateColor'); m.a.links.new(t.outputs[0], s.inputs[0]); r, g = N(m.a, s.outputs[0]), N(m.a, s.outputs[1])
             if i < 2: col = m.mix(col, COUL[coul], r * ok * mask)
             else: logos = r * ok * mask if i == 2 else logos.maxi(r * ok * mask)
@@ -167,13 +175,13 @@ for d in D['mailles']:
     o.data.materials.append(m.m)
 
 # ---- squelette
-OS, po = {}, D['pose']; hy = po['hanche'][1]
+OS, po = {}, D['pose']; hy, by, ty = po['hanche'][1], po['buste'][1], po['tete'][1]
 def osx(nom, a, b, pere): OS[nom] = (v3(a), v3(b), pere)
-osx('bassin', [0, hy - .03, 0], [0, hy + .13, 0], None); osx('ventre', [0, hy + .13, 0], [0, hy + .33, 0], 'bassin'); osx('buste', [0, hy + .33, 0], [0, 1.47, 0], 'ventre'); osx('cou', [0, 1.47, 0], [0, 1.6, .005], 'buste'); osx('tete', [0, 1.6, .005], [0, 2.05, .03], 'cou')
+osx('bassin', [0, hy - .03, 0], [0, hy + .13, 0], None); osx('ventre', [0, hy + .13, 0], [0, hy + .33, 0], 'bassin'); osx('buste', [0, hy + .33, 0], [0, by + .03, 0], 'ventre'); osx('cou', [0, by + .03, 0], [0, by + .16, .005], 'buste'); osx('tete', [0, by + .16, .005], [0, ty + .2, .03], 'cou')
 for i, (s, sg) in enumerate((('D', -1), ('G', 1))):
     b, j = D['os']['bras'][i], D['os']['jambes'][i * 3:i * 3 + 3]
     m, f = np.array(b['bas'][1]), np.array(b['bas'][1]) + (np.array(b['bas'][1]) - np.array(b['bas'][0])) / np.linalg.norm(np.array(b['bas'][1]) - np.array(b['bas'][0])) * .11
-    osx('epaule' + s, [sg * .04, 1.42, 0], b['haut'][0], 'buste'); osx('bras' + s, *b['haut'], 'epaule' + s); osx('avant' + s, *b['bas'], 'bras' + s); osx('main' + s, m, f, 'avant' + s)
+    osx('epaule' + s, [sg * .04, by - .02, 0], b['haut'][0], 'buste'); osx('bras' + s, *b['haut'], 'epaule' + s); osx('avant' + s, *b['bas'], 'bras' + s); osx('main' + s, m, f, 'avant' + s)
     for k in range(5):
         osx(f'doigt{k}a{s}', *b['doigts'][k * 2], 'main' + s); osx(f'doigt{k}b{s}', *b['doigts'][k * 2 + 1], f'doigt{k}a{s}')
     ch = np.array(j[1][1]); osx('cuisse' + s, *j[0], 'bassin'); osx('mollet' + s, j[1][0], ch, 'cuisse' + s); osx('pied' + s, ch, j[2][1], 'mollet' + s)
@@ -208,6 +216,7 @@ for o in cordons:
             if g.weight > .001: (o.vertex_groups.get(noms[g.group]) or o.vertex_groups.new(name=noms[g.group])).add([v.index], g.weight, 'REPLACE')
     o.parent = A; m = o.modifiers.new('squelette', 'ARMATURE'); m.object = A; m.use_deform_preserve_volume = True
     m = o.modifiers.new('dessus', 'SHRINKWRAP'); m.target = C; m.wrap_method = 'NEAREST_SURFACEPOINT'; m.wrap_mode = 'OUTSIDE'; m.offset = .0035
+G0 = D.get('gabarit', {}); A['r_torse'], A['r_tete'] = G0.get('torse', .285), G0.get('tete', .37)
 A['centre_tete'] = list(v3(po['tete']))
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(dest), compress=True)

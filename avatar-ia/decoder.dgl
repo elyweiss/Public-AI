@@ -1,0 +1,17 @@
+# version: 0.0.0
+# Transforme le résultat brut en images avec le petit décodeur, bien plus rapide.
+
+var {
+    vae_path = "modeles/petit-vae.safetensors"
+    latent_path = "latent.npy"
+    output_path = "video.avi"
+    fps = 24
+}
+
+fn main() {
+    vae = load_tae(vae_path, family = "wan2_2_ti2v")
+    latent = tensor::load(latent_path)
+    pixels = vae_decode(vae, dit_to_vae_latents(vae, latent))
+    saved = video::save(output_path, {frames = pixels, fps_num = fps, fps_den = 1}, codec = "rgb")
+    return {output_path = saved}
+}

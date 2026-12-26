@@ -1,0 +1,37 @@
+# version: 0.0.0
+# Anime une photo avec Wan 2.2 TI2V 5B Turbo (4 étapes), puis garde le résultat brut dans un fichier.
+
+var {
+    model_path = "modeles/wan.gguf"
+    text_path = "modeles/umt5.gguf"
+    vae_path = "modeles/vae.safetensors"
+    photo = "photo.png"
+    latent_path = "latent.npy"
+    prompt = ""
+    seed = 7
+    width = 480
+    height = 832
+    frames = 81
+}
+
+fn main() {
+    model = load_dit(model_path, family = "wan2_2_ti2v", flash_attn_mode = "on")
+    text = load_text_encoder(text_path, family = "wan2_2_ti2v", t5_path = text_path)
+    vae = load_vae(vae_path, family = "wan2_2_ti2v")
+
+    rng = make_rng("cpu", seed = seed)
+    video_base = tensor::zeros(latent_shape(vae, width = width, height = height, frames = frames))
+    pixels = tensor::unsqueeze(image::to_f32(image::load(photo), channels = 3), axis = 2)
+    first_latent = vae_to_dit_latents(vae, vae_encode(vae, pixels, rng = rng, tiling = tiling(tile_size_w = 256, tile_size_h = 256)))
+    base = tensor::replace_slice(video_base, first_latent, axis = 2, start = 0)
+    shape = tensor::shape(video_base)
+    video_mask = tensor::index_fill(tensor::full([shape[0], shape[1], shape[2], 1, 1], 1), axis = 2, indices = [0], value = 0)
+    positive = encode_prompt(text, prompt, width = width, height = height)
+    predict = predictor(model, positive)
+    # Les 4 étapes du modèle rapide : 1000, 750, 500 et 250, décalées de 5.
+    sigmas = tensor::vector([1.0, 0.9375, 0.8333, 0.625, 0.0])
+    start = add_noise(predict, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = predict, method = "lcm", rng = rng, base = base, denoise_mask = video_mask, mask_input = true)
+    saved = tensor::save(latent_path, latent)
+    return {output_path = saved}
+}
