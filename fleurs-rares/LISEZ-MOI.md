@@ -16,7 +16,7 @@ Les vidéos arrivent sur MEGA dans `videos/fleurs-rares/`.
 
 Chaque jour à 0 h GMT, « Vidéos fleurs rares » fabrique 15 vidéos et les range sur MEGA dans `videos/fleurs-rares/a-publier/`, avec leur heure de publication devant le nom : 8 h GMT, puis toutes les 1 h 36. « Publier fleurs rares sur TikTok » les envoie à Buffer, puis les déplace dans `publiees/`. Buffer gratuit n'accepte que 10 publications programmées à la fois : l'envoi se fait donc en quatre passages par jour.
 
-- Secret du dépôt : `BUFFER_API_KEY`. Avec plusieurs comptes TikTok dans Buffer, ajouter `BUFFER_CHANNEL_ID`.
+- Secret du dépôt : `BUFFER_API_TOKEN`. Avec plusieurs comptes TikTok dans Buffer, ajouter `BUFFER_CHANNEL_ID`.
 - Descriptions, noms et hashtags : `legendes.json`, en anglais, cinq hashtags au plus (limite de TikTok).
 - Miniature : Buffer n'accepte pas d'image à part pour TikTok. `titre.sh` affiche donc le nom de la fleur pendant deux secondes à la fin de la vidéo, et cette image devient la miniature. La vidéo rangée sur MEGA reste sans texte.
 - Buffer accepte 15 publications TikTok par 24 heures : une vidéo lancée à la main s'ajoute à ce compte.

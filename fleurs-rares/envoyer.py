@@ -37,9 +37,9 @@ def arret(message):
 
 
 def requete(url, donnees, entetes, methode="POST"):
-    cle = os.environ.get("BUFFER_API_KEY", "").strip()
+    cle = os.environ.get("BUFFER_API_TOKEN", "").strip()
     if not cle:
-        arret("secret BUFFER_API_KEY absent du dépôt")
+        arret("secret BUFFER_API_TOKEN absent du dépôt")
     # Sans nom d'agent explicite, certains pare-feu refusent celui de Python.
     r = urllib.request.Request(url, donnees, {"Authorization": f"Bearer {cle}", "User-Agent": "fleurs-rares/1.0", **entetes}, method=methode)
     try:
