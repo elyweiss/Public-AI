@@ -5,6 +5,9 @@ name: Vidéos fleurs rares
 # un lancement donne autant de vidéos que de couleurs, déposées sur MEGA dans videos/fleurs-rares/.
 
 on:
+  schedule:
+    # Chaque jour à 0 h GMT : 15 vidéos, publiées ensuite sur TikTok toutes les 1 h 36.
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       fleur:
@@ -51,7 +54,7 @@ on:
         type: choice
         options: ["2", "3", "4", "6"]
       variation:
-        description: "Numéro de variation d'une fleur seule : change la disposition des fleurs, les pétales et la musique"
+        description: "Numéro de variation d'une fleur seule : change la disposition des fleurs et les pétales"
         required: true
         default: "1"
         type: string
@@ -83,7 +86,7 @@ jobs:
       - name: Contrôler les choix
         id: regie
         env:
-          FLEUR: ${{ inputs.fleur }}
+          FLEUR: ${{ inputs.fleur || 'quotidien' }}
           AMBIANCE: ${{ inputs.ambiance }}
           COULEURS: ${{ inputs.couleurs || 'bleu, violet, rouge' }}
           VARIATION: ${{ inputs.variation || '1' }}
@@ -97,7 +100,8 @@ jobs:
       - env:
           DOSSIERS: ${{ steps.regie.outputs.dossiers }}
         run: |
-          rclone mkdir mega:videos/fleurs-rares
+          rclone mkdir mega:videos/fleurs-rares/a-publier
+          rclone mkdir mega:videos/fleurs-rares/publiees
           for d in $DOSSIERS; do rclone mkdir "mega:$EN_COURS/$d"; done
 
   rendu:
@@ -156,6 +160,8 @@ jobs:
       VARIATION: ${{ matrix.video.variation }}
       COULEUR: ${{ matrix.video.couleur }}
       DOSSIER: ${{ matrix.video.dossier }}
+      MUSIQUE: ${{ matrix.video.musique }}
+      CRENEAU: ${{ matrix.video.creneau }}
     steps:
       - uses: actions/checkout@v6
       - name: Installer FFmpeg et l'accès MEGA
@@ -168,13 +174,22 @@ jobs:
       - name: Assembler la boucle et composer le son
         run: |
           rclone copy "mega:$EN_COURS/$DOSSIER/$COULEUR" parties --retries 6 --retries-sleep 20s
-          bash fleurs-rares/montage.sh parties "$BOUCLES" "$VARIATION" final.mp4
+          bash fleurs-rares/montage.sh parties "$BOUCLES" "$MUSIQUE" final.mp4
           ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate:format=duration,size,bit_rate -of compact final.mp4
       - name: Déposer la vidéo finie sur MEGA, horodatée
         run: |
-          cible="videos/fleurs-rares/${FLEUR}_${COULEUR}_${AMBIANCE}_${FORMAT}_${QUALITE}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          # Une vidéo du jour part dans la file d'attente, avec son heure de publication devant le nom.
+          cible="videos/fleurs-rares/${CRENEAU:+a-publier/${CRENEAU}_}${FLEUR}_${COULEUR}_${AMBIANCE}_${FORMAT}_${QUALITE}_$(date -u +%Y%m%d-%H%M%S).mp4"
           rclone copyto final.mp4 "mega:$cible"
           rclone lsf "mega:$cible" >/dev/null
           echo "Vidéo déposée : $cible" | tee -a "$GITHUB_STEP_SUMMARY"
           # Les morceaux de cette couleur ne servent plus.
           rclone purge "mega:$EN_COURS/$DOSSIER/$COULEUR" || echo "::warning::morceaux non effacés sur MEGA"
+
+  envoi:
+    name: Publication
+    needs: montage
+    # Même si une vidéo manque, les autres partent.
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    uses: ./.github/workflows/fleurs-rares-buffer.yml
+    secrets: inherit
