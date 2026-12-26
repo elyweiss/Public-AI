@@ -125,6 +125,8 @@ def programmer(fichier, nom, quand, chaine, organisation, mode):
     if r.returncode:
         arret(f"titre non posé : {r.stderr[-300:]}")
     media = deposer(Path("titree.mp4"), organisation)
+    # Buffer refuse une heure déjà passée.
+    quand = max(quand, datetime.now(timezone.utc) + timedelta(minutes=2))
     q = """mutation($i: CreatePostInput!) { createPost(input: $i) {
       ... on PostActionSuccess { post { id status } } ... on MutationError { message } } }"""
     rep = graphql(q, i={
@@ -132,8 +134,7 @@ def programmer(fichier, nom, quand, chaine, organisation, mode):
         "channelId": chaine,
         "schedulingType": {"automatique": "automatic", "notification": "notification"}[mode],
         "mode": "customScheduled",
-        # Buffer refuse une heure déjà passée.
-        "dueAt": max(quand, datetime.now(timezone.utc) + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        "dueAt": quand.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
         "assets": [{"video": {"id": media, "metadata": {"thumbnailOffset": int(r.stdout)}}}],
     })["createPost"]
     if not rep.get("post"):
