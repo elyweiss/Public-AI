@@ -1,0 +1,11 @@
+[
+  {"fleur": "pavot-bleu", "ambiance": "champ", "variation": 2, "couleurs": ["galaxie"]},
+  {"fleur": "reine-de-la-nuit", "ambiance": "champ", "variation": 3, "couleurs": ["crepuscule"]},
+  {"fleur": "lycoris", "ambiance": "champ", "variation": 4, "couleurs": ["braise"]},
+  {"fleur": "orchidee-fantome", "ambiance": "champ", "variation": 6, "couleurs": ["aurore"]},
+  {"fleur": "fleur-chauve-souris", "ambiance": "champ", "variation": 8, "couleurs": ["neon"]},
+  {"fleur": "camelia-middlemist", "ambiance": "solo", "variation": 13, "couleurs": ["rubis", "lune"]},
+  {"fleur": "lycoris", "ambiance": "solo", "variation": 14, "couleurs": ["emeraude"]},
+  {"fleur": "reine-de-la-nuit", "ambiance": "solo", "variation": 12, "couleurs": ["opale"]},
+  {"fleur": "liane-de-jade", "ambiance": "solo", "variation": 15, "couleurs": ["glacier"]}
+]
