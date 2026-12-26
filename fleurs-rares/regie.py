@@ -16,9 +16,9 @@ ici = Path(__file__).parent
 palettes = json.loads((ici / "couleurs.json").read_text(encoding="utf-8"))
 MACHINES, IMAGES = 15, 150
 # La semaine : 100 vidéos à parts égales sur sept jours, soit une toutes les 1 h 40 min 48 s.
-# Chaque nuit à 0 h GMT, on fabrique celles des 24 heures qui commencent à 12 h GMT.
+# Chaque nuit à 0 h GMT, on fabrique celles des 24 heures qui commencent à 18 h GMT.
 PREMIER_JOUR, JOURS, NOMBRE = datetime(2026, 12, 27, tzinfo=timezone.utc), 7, 100
-ECART, DEPART = timedelta(days=JOURS) / NOMBRE, timedelta(hours=12)
+ECART, DEPART = timedelta(days=JOURS) / NOMBRE, timedelta(hours=18)
 FLEURS = [
     ("pavot-bleu", "champ"), ("reine-de-la-nuit", "champ"), ("lycoris", "champ"), ("orchidee-fantome", "champ"),
     ("fleur-chauve-souris", "champ"), ("camelia-middlemist", "solo"), ("lycoris", "solo"), ("reine-de-la-nuit", "solo"), ("liane-de-jade", "solo"),
