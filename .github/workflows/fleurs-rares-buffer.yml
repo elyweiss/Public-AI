@@ -50,13 +50,13 @@ jobs:
       - name: Contrôler la clé Buffer
         if: env.ACTION != 'file'
         run: python3 fleurs-rares/envoyer.py --verifier
-      - name: Installer FFmpeg, les polices et l'accès MEGA
+      - name: Installer FFmpeg et l'accès MEGA
         if: env.ACTION != 'verifier'
         env:
           MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
           MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-numpy fonts-lato fonts-ebgaramond >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-numpy >/dev/null
           bash fleurs-rares/mega.sh
       - name: Envoyer la file d'attente
         if: env.ACTION == 'file'

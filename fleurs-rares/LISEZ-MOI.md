@@ -18,7 +18,7 @@ Chaque jour à 0 h GMT, « Vidéos fleurs rares » fabrique 15 vidéos et les ra
 
 - Secret du dépôt : `BUFFER_API_TOKEN`. Avec plusieurs comptes TikTok dans Buffer, ajouter `BUFFER_CHANNEL_ID`.
 - Descriptions, noms et hashtags : `legendes.json`, en anglais, cinq hashtags au plus (limite de TikTok).
-- Miniature : Buffer n'accepte pas d'image à part pour TikTok. `titre.sh` affiche donc le nom de la fleur pendant deux secondes à la fin de la vidéo, et cette image devient la miniature. La vidéo rangée sur MEGA reste sans texte.
+- Miniature : `miniature.sh` choisit l'image la plus colorée de la vidéo. Aucun texte n'est ajouté : pour TikTok, Buffer n'accepte pas d'image à part, le texte se verrait donc dans la vidéo.
 - Buffer accepte 15 publications TikTok par 24 heures : une vidéo lancée à la main s'ajoute à ce compte.
 
 | Fichier | Rôle |
@@ -28,7 +28,7 @@ Chaque jour à 0 h GMT, « Vidéos fleurs rares » fabrique 15 vidéos et les ra
 | `couleurs.py` | couleurs, halo et grain |
 | `son.py` | musique originale, sans coupure entre la fin et le début |
 | `sonoriser.sh` | pose la musique sur la vidéo |
-| `titre.sh`, `legendes.json` | miniature, descriptions, hashtags |
+| `miniature.sh`, `legendes.json` | miniature, descriptions, hashtags |
 | `envoyer.py` | envoi à Buffer |
 | `verifier.py` | refuse une vidéo dont la boucle saute |
 | `montage.sh` | assemblage final |

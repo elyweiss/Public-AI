@@ -112,7 +112,7 @@ def deposer(fichier, organisation):
 
 
 def programmer(fichier, nom, quand, chaine, organisation, mode):
-    """Pose le titre de la miniature, écrit la description en anglais et programme la publication."""
+    """Choisit la miniature, écrit la description en anglais et programme la publication."""
     textes = json.loads((ICI / "legendes.json").read_text(encoding="utf-8"))
     mots = nom.split("_")
     fleur = next((v for k, v in textes["fleurs"].items() if k in mots), "Rare Flower")
@@ -121,10 +121,10 @@ def programmer(fichier, nom, quand, chaine, organisation, mode):
     # Le nom porte la date et l'heure : le tirage change d'une vidéo à l'autre.
     hasard = random.Random(nom)
     texte = hasard.choice(textes["textes"]).format(nom=titre) + "\n\n" + hasard.choice(textes["hashtags"])
-    r = subprocess.run(["bash", str(ICI / "titre.sh"), str(fichier), couleur, fleur, textes["sous-titre"], "titree.mp4"], capture_output=True, text=True)
+    r = subprocess.run(["bash", str(ICI / "miniature.sh"), str(fichier)], capture_output=True, text=True)
     if r.returncode:
-        arret(f"titre non posé : {r.stderr[-300:]}")
-    media = deposer(Path("titree.mp4"), organisation)
+        arret(f"miniature non choisie : {r.stderr[-300:]}")
+    media = deposer(fichier, organisation)
     # Buffer refuse une heure déjà passée.
     quand = max(quand, datetime.now(timezone.utc) + timedelta(minutes=2))
     q = """mutation($i: CreatePostInput!) { createPost(input: $i) {
