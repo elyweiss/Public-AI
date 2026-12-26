@@ -35,4 +35,4 @@ ffmpeg -v error -y -i "$prive/$(lire photo)" \
 lancer animer.dgl --dgl-arg "model_path=$modeles/wan.gguf" --dgl-arg "text_path=$modeles/umt5.gguf" \
   --dgl-arg "vae_path=$modeles/vae.safetensors" --dgl-arg "photo=$sortie/photo.png" --dgl-arg "latent_path=$sortie/latent.npy" \
   --dgl-arg "prompt=$(lire texte)" --dgl-arg "seed=$(lire graine)" --dgl-arg "width=$L" --dgl-arg "height=$H" --dgl-arg "frames=$N"
-decoder decoder.dgl petit-vae.safetensors "$sortie/$scene.mp4"
+decoder decoder_complet.dgl vae.safetensors "$sortie/$scene.mp4"
