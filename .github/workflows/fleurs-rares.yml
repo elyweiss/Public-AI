@@ -5,9 +5,6 @@ name: Vidéos fleurs rares
 # un lancement donne autant de vidéos que de couleurs, déposées sur MEGA dans videos/fleurs-rares/.
 
 on:
-  # ESSAI, à retirer avant la fusion
-  push:
-    branches: [claude/project-thread-p6col8]
   workflow_dispatch:
     inputs:
       fleur:
@@ -86,7 +83,7 @@ jobs:
       - name: Contrôler les choix
         id: regie
         env:
-          FLEUR: ${{ inputs.fleur || 'collection' }}
+          FLEUR: ${{ inputs.fleur }}
           AMBIANCE: ${{ inputs.ambiance }}
           COULEURS: ${{ inputs.couleurs || 'bleu, violet, rouge' }}
           VARIATION: ${{ inputs.variation || '1' }}
