@@ -5,6 +5,9 @@ name: Vidéos fleurs rares
 # un lancement donne autant de vidéos que de couleurs, déposées sur MEGA dans videos/fleurs-rares/.
 
 on:
+  # ESSAI, à retirer avant la fusion
+  push:
+    branches: [claude/project-thread-p6col8]
   workflow_dispatch:
     inputs:
       fleur:
@@ -27,7 +30,7 @@ on:
         default: "galaxie, crepuscule, neon"
         type: string
       ambiance:
-        description: "Ambiance : champ de fleurs, ou solo (une seule fleur, fond presque noir)"
+        description: "Ambiance d'une fleur seule : champ de fleurs, ou solo (une seule fleur, fond presque noir)"
         required: true
         default: champ
         type: choice
@@ -66,7 +69,6 @@ concurrency:
 env:
   PYTHONUNBUFFERED: "1"
   FORMAT: ${{ inputs.format || 'vertical' }}
-  AMBIANCE: ${{ inputs.ambiance || 'champ' }}
   QUALITE: ${{ inputs.qualite || '4k' }}
   BOUCLES: ${{ inputs.boucles || '3' }}
   EN_COURS: medias/fleurs-rares/en-cours/${{ github.run_id }}
@@ -84,7 +86,8 @@ jobs:
       - name: Contrôler les choix
         id: regie
         env:
-          FLEUR: ${{ inputs.fleur }}
+          FLEUR: ${{ inputs.fleur || 'collection' }}
+          AMBIANCE: ${{ inputs.ambiance }}
           COULEURS: ${{ inputs.couleurs || 'bleu, violet, rouge' }}
           VARIATION: ${{ inputs.variation || '1' }}
         run: python3 fleurs-rares/regie.py
@@ -113,6 +116,7 @@ jobs:
         partie: ${{ fromJSON(needs.preparation.outputs.parties) }}
     env:
       FLEUR: ${{ matrix.partie.fleur }}
+      AMBIANCE: ${{ matrix.partie.ambiance }}
       VARIATION: ${{ matrix.partie.variation }}
       COULEURS: ${{ matrix.partie.couleurs }}
       DOSSIER: ${{ matrix.partie.dossier }}
@@ -140,7 +144,7 @@ jobs:
         run: rclone copy parties "mega:$EN_COURS/$DOSSIER" --retries 6 --retries-sleep 20s
 
   montage:
-    name: Vidéo ${{ matrix.video.fleur }} ${{ matrix.video.couleur }}
+    name: Vidéo ${{ matrix.video.fleur }} ${{ matrix.video.ambiance }} ${{ matrix.video.couleur }}
     needs: [preparation, rendu]
     if: ${{ !cancelled() && needs.preparation.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -151,6 +155,7 @@ jobs:
         video: ${{ fromJSON(needs.preparation.outputs.videos) }}
     env:
       FLEUR: ${{ matrix.video.fleur }}
+      AMBIANCE: ${{ matrix.video.ambiance }}
       VARIATION: ${{ matrix.video.variation }}
       COULEUR: ${{ matrix.video.couleur }}
       DOSSIER: ${{ matrix.video.dossier }}

@@ -22,7 +22,7 @@ def propre(x):
 if os.environ["FLEUR"] == "collection":
     lots = json.loads((ici / "collection.json").read_text(encoding="utf-8"))
 else:
-    lots = [{"fleur": os.environ["FLEUR"], "variation": os.environ["VARIATION"].strip(), "couleurs": os.environ["COULEURS"].split(",")}]
+    lots = [{"fleur": os.environ["FLEUR"], "ambiance": os.environ["AMBIANCE"], "variation": os.environ["VARIATION"].strip(), "couleurs": os.environ["COULEURS"].split(",")}]
 
 pas = IMAGES // MACHINES
 parties, videos = [], []
@@ -33,7 +33,10 @@ for lot in lots:
         raise SystemExit(f"::error::couleurs possibles : {', '.join(palettes)} ou « toutes »")
     if not re.fullmatch(r"[a-z-]+", lot["fleur"]) or not re.fullmatch(r"[1-9]\d{0,4}", str(lot["variation"])):
         raise SystemExit("::error::fleur inconnue, ou variation qui n'est pas un nombre entre 1 et 99999")
-    scene = {"fleur": lot["fleur"], "variation": str(lot["variation"]), "dossier": f"{lot['fleur']}-{lot['variation']}"}
+    if lot["ambiance"] not in ("champ", "solo"):
+        raise SystemExit("::error::ambiance : champ ou solo")
+    scene = {"fleur": lot["fleur"], "ambiance": lot["ambiance"], "variation": str(lot["variation"]),
+             "dossier": f"{lot['fleur']}-{lot['ambiance']}-{lot['variation']}"}
     parties += [{**scene, "couleurs": ",".join(couleurs), "images": f"{i}:{i + pas}:1"} for i in range(0, IMAGES, pas)]
     videos += [{**scene, "couleur": c} for c in couleurs]
 if len(parties) > 256 or len(videos) > 256:

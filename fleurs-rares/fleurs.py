@@ -279,7 +279,7 @@ def camelia_middlemist(m):
 def liane_de_jade(m):
     """Grappe suspendue : elle pend depuis le haut de l'image."""
     r = m.alea
-    m.tube(np.stack([np.zeros(30), np.zeros(30), np.linspace(HAUTEUR, 0.4, 30)], -1), 0.04, TIGE, 0, 8)
+    m.tube(np.stack([np.zeros(30), np.zeros(30), np.linspace(HAUTEUR + 4, 0.4, 30)], -1), 0.04, TIGE, 0, 8)
     n = 78
     for k in range(n):
         t = k / (n - 1)
