@@ -42,7 +42,7 @@ def marche(a, b, x):
     return x * x * (3 - 2 * x)
 
 
-def matiere(nom, canal, diffus=0.6, lueur=0.0, reflet=0.0, rugosite=0.3, travers=0.0, voile=False, bord=0.0, nuit=0.0, relief=None, miroir=None):
+def matiere(nom, canal, diffus=0.6, lueur=0.0, reflet=0.0, rugosite=0.3, travers=0.0, voile=False, bord=0.0, nuit=0.0, relief=None, marbre=0.9, miroir=None):
     """canal : 0 principal, 1 décor, 2 lumière. L'attribut « lum » module la lueur, et l'opacité d'un voile."""
     mat = bpy.data.materials.new(nom)
     mat.use_nodes = True
@@ -100,7 +100,7 @@ def matiere(nom, canal, diffus=0.6, lueur=0.0, reflet=0.0, rugosite=0.3, travers
         x = n.new(genre)
         f = calcul("MULTIPLY", loin, force)
         if grain is not None and genre != "ShaderNodeBsdfGlossy":
-            f = calcul("MULTIPLY", f, calcul("ADD", 0.55, calcul("MULTIPLY", grain, 0.9)))
+            f = calcul("MULTIPLY", f, calcul("ADD", 1 - marbre / 2, calcul("MULTIPLY", grain, marbre)))
         l.new(teinte(f), x.inputs["Color"])
         if genre == "ShaderNodeBsdfGlossy":
             x.inputs["Roughness"].default_value = rugosite
@@ -273,8 +273,8 @@ class Ciel:
         self.points.placer(self.pos, self.taille, 0.55 + 0.45 * np.sin(TAU * self.tours * t + self.phase))
 
 
-def eau(rugosite=0.06):
-    return matiere("eau", 0, diffus=0.05, reflet=1.0, rugosite=rugosite, miroir=(0.85, 0.35, 0.8), lueur=0.35)
+def eau(rugosite=0.06, diffus=0.05):
+    return matiere("eau", 0, diffus=diffus, reflet=1.0, rugosite=rugosite, miroir=(0.85, 0.35, 0.8), lueur=0.35)
 
 
 # ---------------------------------------------------------------- décors
@@ -292,10 +292,10 @@ def mer(r, oeil):
             ondes.append((n, k * math.cos(d), k * math.sin(d), haut * r.uniform(0.6, 1.3) / math.sqrt(nombre / 3), r.uniform(0, TAU), k))
     loin = y.ravel()
     ecume = lire(bruit(r, 512, 1.1), x.ravel() / 7, y.ravel() / 7)
-    forme = Forme("mer", base, quadrillage(a, b), eau(0.15))
+    forme = Forme("mer", base, quadrillage(a, b), eau(0.24, 0.35))
     # Un grand halo bas sur l'horizon : chaque vague en renvoie un morceau.
-    lampe((0, 230, 48), (0, 20, 0), 120, 330000)
-    lampe((-60, 90, 30), (0, 15, 0), 30, 60000)
+    lampe((0, 230, 48), (0, 20, 0), 120, 48000)
+    lampe((-60, 90, 30), (0, 15, 0), 30, 34000)
     lampe((8, -6, 14), (0, 16, 0), 8, 1500)
     ciel = Ciel(r, oeil, 700, (r.uniform(-0.12, 0.12), 0.25, 0.045))
 
@@ -320,8 +320,8 @@ def desert(r, oeil):
     pas, incl = r.uniform(17, 22), r.uniform(0.6, 0.95) * r.choice([-1, 1])
 
     def relief(x, y):
-        u = (y * 0.75 + incl * x + 13 * lire(grand, x / 90, y / 90) + 2.0 * lire(fin, x / 25, y / 25)) / pas
-        u = u - np.floor(u)
+        u = (y * 0.75 + incl * x + 13 * lire(grand, x / 90, y / 90)) / pas
+        u = 1 - (u - np.floor(u))
         dune = np.where(u < 0.72, (u / 0.72) ** 1.5, 1 - np.maximum((u - 0.72) / 0.28, 0) ** 0.85)
         h = dune * (1.4 + 4.2 * lire(grand, x / 70 + 0.3, y / 70)) * marche(3, 16, y)
         rides = 0.006 * np.sin(TAU * (0.8 * x + 2.6 * y + 2.2 * lire(fin, x / 9, y / 9)) * 1.3) * np.exp(-y / 16)
@@ -329,7 +329,7 @@ def desert(r, oeil):
 
     a, b = 900, 520
     x, y, p = terrain(relief, 2.4, 240, 0.45, a, b)
-    Forme("dunes", p, quadrillage(a, b), matiere("sable", 0, 0.8, nuit=0.006, relief=(9.0, 0.35, (1, 1, 1))))
+    Forme("dunes", p, quadrillage(a, b), matiere("sable", 0, 0.8, nuit=0.006, relief=(30.0, 0.15, (1, 1, 1)), marbre=0.2))
     # Le vent soulève le sable le long des crêtes.
     z = p[:, 2].reshape(a, b)
     crete = (z[2:-2, :] > z[4:, :] + 0.02) & (z[2:-2, :] >= z[:-4, :]) & (z[2:-2, :] > 0.9)
@@ -337,11 +337,11 @@ def desert(r, oeil):
     n = 9000
     tir = r.choice(len(i), n, p=(w := 1 / y[i + 2, j]) / w.sum())
     depart = p.reshape(a, b, 3)[i[tir] + 2, j[tir]] + r.normal(0, 0.03, (n, 3))
-    dx, dist = r.uniform(1.0, 5.0, n) * (1 if incl > 0 else -1), depart[:, 1]
+    dx, dist = r.uniform(1.0, 5.0, n) * (-1 if incl > 0 else 1), depart[:, 1]
     haut, ph, vague = r.uniform(0.05, 0.9, n), r.uniform(0, 1, n), r.uniform(0, TAU, n)
     poudre = Points("poudre", n, matiere("poudre", 0, 0, lueur=0.9), oeil, 6)
     ciel = Ciel(r, oeil, 1500, (r.uniform(-0.13, 0.13), 0.29, 0.03))
-    soleil((0.9 if incl > 0 else -0.9, -0.1, -0.27), 1.9)
+    soleil((-0.95 if incl > 0 else 0.95, -0.2, -0.3), 2.6)
     soleil((0, 1, -0.6), 0.12, 1.0)
 
     def image(t):
@@ -857,7 +857,7 @@ def pluie(r, oeil):
     x, y, base = terrain(lambda x, y: x * 0, 2.6, 60, 0.32, a, b)
     X, Y = base[:, 0], base[:, 1]
     etang = Forme("etang", base, quadrillage(a, b), eau(0.08))
-    lampe((0, 120, 45), (0, 10, 0), 60, 45000)
+    lampe((0, 120, 45), (0, 10, 0), 60, 5500)
     n = 520
     gy = 2.8 * (34 / 2.8) ** r.uniform(0, 1, n)
     gx, gp = r.uniform(-1, 1, n) * (0.26 * gy + 0.4), r.uniform(0, 1, n)
