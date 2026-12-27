@@ -65,7 +65,6 @@ jobs:
           MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
           MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
         run: |
-          curl -fsSL --retry 4 https://rclone.org/install.sh | sudo bash >/dev/null
           RCLONE_CONFIG_MEGA_PASS=$(rclone obscure "$MEGA_PASSWORD")
           echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
           export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
