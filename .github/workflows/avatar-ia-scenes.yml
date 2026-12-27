@@ -1,0 +1,190 @@
+name: Avatar IA scènes
+
+on:
+  workflow_dispatch:
+    inputs:
+      projet:
+        description: "Nom du projet (minuscules, chiffres, tirets)"
+        required: true
+        default: "entrainement"
+      scenes:
+        description: "Scènes, séparées par des espaces"
+        required: true
+        default: "rue epaules"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avatar-ia-scenes-${{ inputs.projet }}
+  cancel-in-progress: false
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  PROJET: ${{ inputs.projet }}
+  MOTEUR: 0a45f1ec4c4dde81ac8fe1b231bed42756498649
+
+jobs:
+  moteur:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - id: cache
+        uses: actions/cache@v5
+        with:
+          path: moteur
+          key: sd-cli-avx2-${{ env.MOTEUR }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git init -q sdc && cd sdc
+          git remote add origin https://github.com/leejet/stable-diffusion.cpp
+          GIT_LFS_SKIP_SMUDGE=1 git fetch -q --depth 1 origin "$MOTEUR" && git checkout -q FETCH_HEAD
+          git submodule update -q --init --depth 1 ggml
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSD_WEBP=OFF -DSD_WEBM=OFF \
+            -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON >/dev/null
+          cmake --build build -j"$(nproc)" --target sd-cli | tail -1
+          mkdir -p ../moteur && cp build/bin/sd-cli ../moteur/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avatar-ia-moteur
+          path: moteur
+          retention-days: 1
+          if-no-files-found: error
+
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      liste: ${{ steps.p.outputs.liste }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+          sparse-checkout: |
+            /avatar-ia/
+          sparse-checkout-cone-mode: false
+      - id: p
+        env:
+          SCENES: ${{ inputs.scenes }}
+        run: |
+          [[ "$PROJET" =~ ^[a-z0-9-]+$ ]] || { echo "::error::nom de projet invalide"; exit 1; }
+          [[ "$SCENES" =~ ^[a-z0-9\ -]+$ ]] || { echo "::error::noms de scènes invalides"; exit 1; }
+          liste='[]'; vus=' '
+          for s in $SCENES; do
+            f="prive/avatar-ia/scenes/$s.json"
+            [ -f "$f" ] || { echo "::error::scène introuvable : $s"; exit 1; }
+            o=$(jq -r '.ordre // empty' "$f")
+            [[ "$o" =~ ^[0-9]+$ ]] || { echo "::error::$s : champ ordre manquant"; exit 1; }
+            n=$(printf '%03d' "$((10#$o))")
+            [[ "$vus" != *" $n "* ]] || { echo "::error::ordre $n en double"; exit 1; }
+            vus="$vus$n "
+            [ -f "prive/avatar-ia/$(jq -r .photo "$f")" ] || { echo "::error::photo introuvable pour $s"; exit 1; }
+            liste=$(jq -c --arg s "$s" --arg n "$n" '. + [{scene:$s, num:$n}]' <<<"$liste")
+          done
+          echo "liste=$liste" >> "$GITHUB_OUTPUT"
+
+  scene:
+    name: Scène ${{ matrix.item.num }}
+    needs: [moteur, plan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJSON(needs.plan.outputs.liste) }}
+    env:
+      SCENE: ${{ matrix.item.scene }}
+      NUM: ${{ matrix.item.num }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+          sparse-checkout: |
+            /avatar-ia/
+            /scenes-genere/${{ inputs.projet }}/
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: avatar-ia-moteur
+          path: moteur
+      - name: Reprendre un résultat brut
+        id: reprise
+        run: |
+          f="prive/avatar-ia/scenes/$SCENE.json"
+          emp=$( (jq -cS 'del(.stabiliser,.ordre)' "$f"; cat "prive/avatar-ia/$(jq -r .photo "$f")") | sha256sum | cut -c1-16)
+          echo "emp=$emp" >> "$GITHUB_OUTPUT"
+          d="prive/scenes-genere/$PROJET/scene-$NUM"
+          if [ -f "$d/latent.npy" ] && [ "$(cat "$d/empreinte.txt" 2>/dev/null)" = "$emp" ]; then
+            mkdir -p sortie && cp "$d/latent.npy" sortie/; echo "reuse=oui" >> "$GITHUB_OUTPUT"
+          else echo "reuse=non" >> "$GITHUB_OUTPUT"; fi
+      - name: Installer les outils et les modèles
+        env:
+          REUSE: ${{ steps.reprise.outputs.reuse }}
+        run: |
+          chmod +x moteur/sd-cli
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install --quiet --break-system-packages numpy opencv-python-headless
+          mkdir -p modeles && cd modeles
+          hf=https://huggingface.co
+          prendre() { curl -fsSL --retry 5 --retry-all-errors -C - -o "$1" "$2"; }
+          prendre petit-vae.safetensors https://github.com/madebyollin/taehv/raw/refs/heads/main/safetensors/taew2_2.safetensors
+          if [ "$REUSE" != oui ]; then
+            sudo fallocate -l 8G /swap-ia && sudo chmod 600 /swap-ia && sudo mkswap /swap-ia >/dev/null && sudo swapon /swap-ia
+            prendre wan.gguf "$hf/hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF/resolve/main/Wan2_2-TI2V-5B-Turbo-Q8_0.gguf"
+            prendre umt5.gguf "$hf/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q8_0.gguf"
+            prendre vae.safetensors "$hf/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors"
+          fi
+      - name: Générer
+        if: steps.reprise.outputs.reuse != 'oui'
+        run: bash avatar-ia/fabriquer-etapes.sh prive/avatar-ia "$SCENE" moteur/sd-cli modeles sortie animer
+      - name: Ranger le résultat brut (dépôt privé)
+        if: steps.reprise.outputs.reuse != 'oui'
+        env:
+          JETON: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          BRANCHE: ${{ github.ref_name }}
+          EMP: ${{ steps.reprise.outputs.emp }}
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse -b "$BRANCHE" \
+            "https://x-access-token:$JETON@github.com/$DEPOT_PRIVE.git" depot
+          cd depot
+          d="scenes-genere/$PROJET/scene-$NUM"
+          git sparse-checkout set "$d"
+          mkdir -p "$d"
+          if [ "$(stat -c %s ../sortie/latent.npy)" -ge 95000000 ]; then echo "::warning::plus de 95 Mo, non rangé"; exit 0; fi
+          cp ../sortie/latent.npy "$d/"; echo "$EMP" > "$d/empreinte.txt"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add "$d"
+          git diff --cached --quiet && exit 0
+          git commit -qm "Résultat brut $PROJET $NUM"
+          for essai in 1 2 3 4 5; do
+            git push -q && exit 0
+            sleep $((essai * 10)); git pull -q --rebase
+          done
+          echo "::error::envoi impossible"; exit 1
+      - name: Décoder
+        run: bash avatar-ia/fabriquer-etapes.sh prive/avatar-ia "$SCENE" moteur/sd-cli modeles sortie decoder
+      - uses: actions/upload-artifact@v6
+        with:
+          name: clip-${{ inputs.projet }}-${{ matrix.item.num }}
+          path: sortie/*.mp4
+          retention-days: 14
+      - name: Déposer le clip sur MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          curl -fsSL --retry 4 https://rclone.org/install.sh | sudo bash >/dev/null
+          RCLONE_CONFIG_MEGA_PASS=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
+          export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
+          rclone copyto "sortie/$SCENE.mp4" "mega:videos/avatar-ia/$PROJET/scene-$NUM.mp4" --retries 6 --retries-sleep 20s
