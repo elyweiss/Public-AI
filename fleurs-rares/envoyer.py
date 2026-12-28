@@ -32,6 +32,8 @@ VIDEOS = "mega:videos/fleurs-rares"
 PREMIERE, ECART = datetime(2026, 12, 28, 19, 5, tzinfo=timezone.utc), timedelta(days=7) / 100
 # Peu d'avance dans Buffer : une vidéo prioritaire n'attend que les deux ou trois déjà programmées.
 FENETRE = timedelta(hours=5)
+# Les vidéos de priorite/ attendent la validation : passer à True pour les publier.
+PRIORITE_VALIDEE = False
 MORCEAU = 90 * 1024 * 1024  # Buffer refuse plus de 100 Mo par requête.
 
 
@@ -223,7 +225,8 @@ def main():
         return
 
     rclone("mkdir", f"{VIDEOS}/a-publier/priorite")
-    file = [f"priorite/{n}" for n in lister(f"{VIDEOS}/a-publier/priorite")] + lister(f"{VIDEOS}/a-publier")
+    urgentes = lister(f"{VIDEOS}/a-publier/priorite") if PRIORITE_VALIDEE else []
+    file = [f"priorite/{n}" for n in urgentes] + lister(f"{VIDEOS}/a-publier")
     print(f"{len(file)} vidéo(s) en attente")
     if not file:
         return
