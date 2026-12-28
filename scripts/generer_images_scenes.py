@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 
 from generate_images import ErreurImage, detail_erreur
 
@@ -30,6 +30,16 @@ ROLES = {
     "visage": "Image {n} is a close-up of the same man: keep exactly his face, haircut, skin tone, the thin shape of his "
               "glasses, and the exact lettering of the logo on his t-shirt. ",
     "produit": "Image {n} is the bag: keep exactly its shape, size, colour, material and logo. ",
+    "detail": "Image {n} is a close-up of that same single bag: copy its logo patch, pockets, zips and fabric. ",
+}
+# Ligne "sacoche:" du scenario : ou est le sac, et ce qui le tient. Des phrases affirmatives,
+# car FLUX.2 suit mal les interdictions (dire "no strap" fait souvent apparaitre une sangle).
+POSES = {
+    "portee": "The bag hangs from its own strap, worn across his body, and rests against his hip. ",
+    "aimantee": "The bag is held by strong magnets hidden in its back panel. Its flat back is pressed flush against the "
+                "front face of a wide, flat, square steel post of the machine, at chest height, touching the metal over "
+                "its whole height with a thin contact shadow along the edge. The bag stands upright and compact, in its "
+                "normal shape. Its shoulder strap is loose and slack, drooping in a soft curve below the bag. ",
 }
 
 
@@ -40,6 +50,24 @@ def ouvrir(chemin):
         fond = Image.new("RGBA", im.size, "white")
         im = Image.alpha_composite(fond, im)
     return im.convert("RGB")
+
+
+def cadrer_produit(im):
+    """Retire les marges unies autour du produit : il occupe alors toute la photo reduite."""
+    fond = Image.new("RGB", im.size, im.getpixel((0, 0)))
+    ecart = ImageChops.difference(im, fond).convert("L").point(lambda v: 255 if v > 24 else 0)
+    boite = ecart.getbbox()
+    if not boite:
+        return im
+    marge = round(0.03 * max(im.size))
+    return im.crop((max(0, boite[0] - marge), max(0, boite[1] - marge),
+                    min(im.width, boite[2] + marge), min(im.height, boite[3] + marge)))
+
+
+def centre(im, part=0.6):
+    """Gros plan du milieu, ou se trouvent le logo et les poches."""
+    dx, dy = (round(c * (1 - part) / 2) for c in im.size)
+    return im.crop((dx, dy, im.width - dx, im.height - dy))
 
 
 def trouver(dossier, nom):
@@ -121,6 +149,11 @@ def main():
                 sources = []
                 for role, nom in s["references"].items():
                     p = ouvrir(trouver(entrees, nom))
+                    if role == "produit":
+                        # Comme pour le visage : un gros plan, sinon le logo se perd a 511 pixels.
+                        p = cadrer_produit(p)
+                        sources += [(role, p), ("detail", centre(p))]
+                        continue
                     sources.append((role, p))
                     if role == "avatar" and p.height > 1.3 * p.width:
                         # Photo en pied : le visage serait trop petit une fois la photo reduite.
@@ -132,7 +165,8 @@ def main():
                     p.save(tampon, "PNG")
                     photos.append(tampon.getvalue())
                 roles = "".join(ROLES[role].format(n=n) for n, (role, _) in enumerate(sources, 1))
-                prompt = (f"{roles}Create one realistic photograph, the first moment of this scene: {s['visuel']} "
+                pose = POSES[s["sacoche"]] if s.get("sacoche") else ""
+                prompt = (f"{roles}Create one realistic photograph, the first moment of this scene: {s['visuel']} {pose}"
                           "The place comes from the scene, never from the plain background of the reference images. "
                           "There is exactly one bag in the whole picture. The man always wears his glasses. "
                           "Correct human anatomy, two arms, two hands. One single full-frame photo, no collage, no caption.")

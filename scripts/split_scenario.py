@@ -18,6 +18,8 @@ LANGUES_VOIX = {"fr": "French", "en": "English"}
 # Wan 2.2 exige des multiples de 32, et 4 x n + 1 images.
 TAILLES = {"9:16": (704, 1280), "16:9": (1280, 704)}
 IMAGES = 73
+# Ligne facultative "sacoche:" : ou est le sac dans l'image (phrases dans generer_images_scenes.py).
+POSES_SACOCHE = {"", "portee", "aimantee"}
 # Voix habituelle, deja transcrite, quand inputs ne contient aucun audio.
 REGLAGES_VOIX = "pub-avatar-video/reglages.json"
 CONSIGNE_VIDEO = ("Realistic video, slow, smooth and natural motion. {visuel} The face, clothes, logo and bag stay "
@@ -47,6 +49,7 @@ def parse_scenario(text: str):
                 "visuel": "",
                 "voix": "",
                 "image": "",
+                "sacoche": "",
             }
             continue
         if current is None and ":" in line:
@@ -55,7 +58,7 @@ def parse_scenario(text: str):
         elif current is not None and ":" in line:
             k, v = line.split(":", 1)
             key = k.strip().lower()
-            if key in {"visuel", "voix", "image"}:
+            if key in {"visuel", "voix", "image", "sacoche"}:
                 current[key] = v.strip()
     if current:
         scenes.append(current)
@@ -110,6 +113,9 @@ def main():
         if not sc["visuel"] or not sc["voix"]:
             print(f"ERR_INCOMPLETE_SCENE:{num}-{sid}", file=sys.stderr)
             sys.exit(1)
+        if sc["sacoche"] not in POSES_SACOCHE:
+            print(f"ERR_SACOCHE:{num}-{sid}:valeurs possibles : portee, aimantee", file=sys.stderr)
+            sys.exit(1)
 
         try:
             detected = detect(sc["voix"])
@@ -125,6 +131,7 @@ def main():
             "visuel": sc["visuel"],
             "texte": CONSIGNE_VIDEO.format(visuel=sc["visuel"]),
             "image_fournie": nom_ressource(sc["image"]),
+            "sacoche": sc["sacoche"],
             "references": references,
             "graine": seed_hash,
             "largeur": w,

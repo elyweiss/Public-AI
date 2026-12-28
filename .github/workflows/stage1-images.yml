@@ -31,6 +31,11 @@ on:
         options:
           - "9:16"
           - "16:9"
+      essai:
+        description: "Essai : ne pas remplacer les images sur MEGA (copie dans le depot prive, hors main)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -88,6 +93,7 @@ jobs:
           python3 scripts/validate_images.py work/stage1_images "$ASPECT_RATIO"
 
       - name: Uploader vers Mega /stage1_images/ puis poser READY.json
+        if: ${{ !inputs.essai }}
         run: |
           rclone copy work/stage1_images "mega:${PROJECT_NAME}/stage1_images" > /tmp/mega_put.log 2>&1 || { echo "ERR_MEGA_UPLOAD"; rm -f /tmp/mega_put.log; exit 1; }
           rm -f /tmp/mega_put.log
