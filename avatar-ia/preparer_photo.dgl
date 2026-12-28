@@ -1,0 +1,14 @@
+# version: 0.0.0
+# Agrandit la photo quatre fois avec Real-ESRGAN, pour partir d'un visage et d'un logo nets.
+
+var {
+    upscaler_path = "modeles/agrandir.pth"
+    input_path = "cadre.png"
+    output_path = "agrandie.png"
+}
+
+fn main() {
+    upscaler = load_upscaler(upscaler_path)
+    saved = image::save(output_path, upscale(upscaler, image::load(input_path)))
+    return {output_path = saved}
+}
