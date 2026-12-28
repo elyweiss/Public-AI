@@ -9,7 +9,7 @@ on:
       scenes:
         description: "Scènes à fabriquer, séparées par des espaces"
         required: false
-        default: "marche-hd salut-hd"
+        default: "proche-salut-euler"
 
 permissions:
   contents: read

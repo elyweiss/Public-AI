@@ -41,5 +41,5 @@ ffmpeg -v error -y -i "$depart" \
   -vf "scale=$L:$H:force_original_aspect_ratio=increase:flags=lanczos,crop=$L:$H" "$sortie/photo.png"
 lancer animer.dgl --dgl-arg "model_path=$modeles/wan.gguf" --dgl-arg "text_path=$modeles/umt5.gguf" \
   --dgl-arg "vae_path=$modeles/vae.safetensors" --dgl-arg "photo=$sortie/photo.png" --dgl-arg "latent_path=$sortie/latent.npy" \
-  --dgl-arg "prompt=$(lire texte)" --dgl-arg "seed=$(lire graine)" --dgl-arg "width=$L" --dgl-arg "height=$H" --dgl-arg "frames=$N" --dgl-arg "methode=$(lire 'methode // "lcm"')"
+  --dgl-arg "prompt=$(lire texte)" --dgl-arg "seed=$(lire graine)" --dgl-arg "width=$L" --dgl-arg "height=$H" --dgl-arg "frames=$N" --dgl-arg "methode=$(lire 'methode // "euler"')"
 decoder decoder.dgl petit-vae.safetensors "$sortie/$scene-apercu.mp4"

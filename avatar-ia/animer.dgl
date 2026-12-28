@@ -12,8 +12,8 @@ var {
     width = 480
     height = 832
     frames = 81
-    # lcm remet du bruit à chaque étape, euler suit un chemin continu.
-    methode = "lcm"
+    # euler garde un mouvement stable ; lcm remet du bruit à chaque étape et déforme davantage.
+    methode = "euler"
 }
 
 fn main() {
