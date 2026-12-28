@@ -1,6 +1,6 @@
 """Contrôle les choix du lancement et les répartit entre les machines.
 
-« semaine » donne les vidéos du jour parmi les 100 de la semaine, avec leur heure de publication.
+« semaine » donne les 100 vidéos de la semaine, avec leur heure de publication, sauf celles déjà faites.
 « essai » fait une vidéo de test par décor. « collection » lit collection.json : plusieurs fleurs, chacune avec ses couleurs.
 Sinon, une seule fleur dans les couleurs demandées.
 """
@@ -14,11 +14,13 @@ from pathlib import Path
 
 ici = Path(__file__).parent
 palettes = json.loads((ici / "couleurs.json").read_text(encoding="utf-8"))
-MACHINES, IMAGES = 15, 150
+IMAGES = 150
+# Une scène se partage entre MACHINES machines, et SCENES scènes se calculent en même temps.
+# 18 machines sur les 20 du compte : les autres workflows gardent de la place.
+MACHINES, SCENES = 6, 3
 # La semaine : 100 vidéos à parts égales sur sept jours, soit une toutes les 1 h 40 min 48 s.
-# Chaque nuit à 0 h GMT, on fabrique celles des 24 heures qui commencent à 18 h GMT.
-PREMIER_JOUR, JOURS, NOMBRE = datetime(2026, 12, 29, tzinfo=timezone.utc), 7, 100
-ECART, DEPART = timedelta(days=JOURS) / NOMBRE, timedelta(hours=18)
+DEPART, NOMBRE = datetime(2026, 12, 29, 18, tzinfo=timezone.utc), 100
+ECART = timedelta(days=7) / NOMBRE
 FLEURS = [
     ("pavot-bleu", "champ"), ("reine-de-la-nuit", "champ"), ("lycoris", "champ"), ("orchidee-fantome", "champ"),
     ("fleur-chauve-souris", "champ"), ("camelia-middlemist", "solo"), ("lycoris", "solo"), ("reine-de-la-nuit", "solo"), ("liane-de-jade", "solo"),
@@ -61,27 +63,29 @@ def propre(x):
     return re.sub(r"[^a-z]", "", x.lower())
 
 
-choix, creneaux = os.environ["FLEUR"], []
+choix = os.environ["FLEUR"]
 if choix == "semaine":
-    jour = (datetime.now(timezone.utc) - PREMIER_JOUR).days
-    if not 0 <= jour < JOURS:
-        lots = []
-        print("La semaine de publication est finie ou pas commencée : rien à fabriquer.")
-    else:
-        rangs = [k for k in range(NOMBRE) if jour <= k * ECART / timedelta(days=1) < jour + 1]
-        toutes = semaine()
-        lots = [{"fleur": toutes[k][0], "ambiance": toutes[k][1], "variation": k + 1, "couleurs": [toutes[k][2]]} for k in rangs]
-        creneaux = [PREMIER_JOUR + DEPART + k * ECART for k in rangs]
+    # Relancer ne refait pas une vidéo déjà rangée sur MEGA : son heure de publication est devant le nom.
+    faites = {n[:13] for n in Path(os.environ["FAITES"]).read_text(encoding="utf-8").split()}
+    lots = []
+    for k, (fleur, ambiance, couleur) in enumerate(semaine()):
+        creneau = f"{DEPART + k * ECART:%Y%m%dT%H%M}"
+        if creneau not in faites:
+            lots.append({"fleur": fleur, "ambiance": ambiance, "variation": k + 1, "couleurs": [couleur],
+                         "rangement": f"videos/fleurs-rares/a-publier/{creneau}_"})
 elif choix == "essai":
     lots = [{"fleur": d, "ambiance": "nature", "variation": 1, "couleurs": c[:1]} for d, c in NATURE.items()]
-    MACHINES = 3
+    MACHINES, SCENES = 3, 6
 elif os.environ["FLEUR"] == "collection":
     lots = json.loads((ici / "collection.json").read_text(encoding="utf-8"))
 else:
     lots = [{"fleur": os.environ["FLEUR"], "ambiance": os.environ["AMBIANCE"], "variation": os.environ["VARIATION"].strip(), "couleurs": os.environ["COULEURS"].split(",")}]
 
 pas = IMAGES // MACHINES
-parties, videos = [], []
+rangement = "videos/teste videos de la semaine/" if os.environ.get("QUALITE") == "essai" else "videos/fleurs-rares/"
+# Un morceau neuf par vidéo et par lancement ; les styles se suivent, donc deux vidéos voisines diffèrent.
+musique = int(os.environ.get("GITHUB_RUN_ID", 1)) * 256
+scenes, dossiers = [], []
 for lot in lots:
     demande = [propre(c) for c in lot["couleurs"] if str(c).strip()]
     couleurs = list(palettes) if demande == ["toutes"] else list(dict.fromkeys(demande))
@@ -93,22 +97,18 @@ for lot in lots:
         lot["ambiance"] = "nature"
     if lot["ambiance"] not in ("champ", "solo", "nature"):
         raise SystemExit("::error::ambiance : champ ou solo")
-    scene = {"fleur": lot["fleur"], "ambiance": lot["ambiance"], "variation": str(lot["variation"]),
-             "dossier": f"{lot['fleur']}-{lot['ambiance']}-{lot['variation']}"}
-    parties += [{**scene, "couleurs": ",".join(couleurs), "images": f"{i}:{i + pas}:1"} for i in range(0, IMAGES, pas)]
-    videos += [{**scene, "couleur": c} for c in couleurs]
-# Un morceau neuf par vidéo et par lancement ; les styles se suivent, donc deux vidéos voisines diffèrent.
-for i, v in enumerate(videos):
-    v["musique"] = str(int(os.environ.get("GITHUB_RUN_ID", 1)) * 256 + i)
-# Où ranger chaque vidéo sur MEGA. Celles de la semaine attendent avec leur heure de publication devant le nom.
-for i, v in enumerate(videos):
-    v["rangement"] = (f"videos/fleurs-rares/a-publier/{creneaux[i]:%Y%m%dT%H%M}_" if creneaux
-                      else "videos/teste videos de la semaine/" if os.environ.get("QUALITE") == "essai" else "videos/fleurs-rares/")
-if len(parties) > 256 or len(videos) > 256:
-    raise SystemExit("::error::17 scènes au plus par lancement")
+    dossier = f"{lot['fleur']}-{lot['ambiance']}-{lot['variation']}"
+    videos = [{"couleur": c, "musique": str(musique + i)} for i, c in enumerate(couleurs)]
+    musique += len(couleurs)
+    dossiers += [f"{dossier}/{c}" for c in couleurs]
+    scenes.append({"fleur": lot["fleur"], "ambiance": lot["ambiance"], "variation": str(lot["variation"]), "dossier": dossier,
+                   "rangement": lot.get("rangement", rangement), "couleurs": ",".join(couleurs), "videos": videos,
+                   "parties": [f"{i}:{i + pas}:1" for i in range(0, IMAGES, pas)]})
+if len(scenes) > 256:
+    raise SystemExit("::error::256 scènes au plus par lancement")
 
 with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-    f.write(f"parties={json.dumps(parties)}\nvideos={json.dumps(videos)}\n")
-    f.write(f"dossiers={' '.join(v['dossier'] + '/' + v['couleur'] for v in videos)}\n")
-    f.write(f"vide={str(not videos).lower()}\n")
-print(f"{len(videos)} vidéo(s) à partir de {len(lots)} scène(s)")
+    f.write(f"scenes={json.dumps(scenes)}\nensemble={SCENES}\n")
+    f.write(f"dossiers={' '.join(dossiers)}\n")
+    f.write(f"vide={str(not scenes).lower()}\n")
+print(f"{len(dossiers)} vidéo(s) à partir de {len(scenes)} scène(s)")

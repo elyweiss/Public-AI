@@ -16,9 +16,9 @@ Les vidéos arrivent sur MEGA dans `videos/fleurs-rares/`.
 
 ## Publication sur TikTok
 
-La semaine du 29 décembre 2026 compte 100 vidéos 4K, une toutes les 1 h 40 min 48 s, du 29 décembre à 18 h GMT au 5 janvier à 18 h GMT. Chaque nuit à 0 h GMT, « Vidéos fleurs rares » fabrique les 14 ou 15 vidéos des 24 heures suivantes et les range sur MEGA dans `videos/fleurs-rares/a-publier/`, avec leur heure de publication devant le nom. « Publier fleurs rares sur TikTok » les envoie à Buffer, puis les déplace dans `publiees/`. Buffer gratuit n'accepte que 10 publications programmées à la fois : l'envoi se fait donc en quatre passages par jour. Après cette semaine, plus rien ne se fabrique.
+La semaine du 29 décembre 2026 compte 100 vidéos 4K, une toutes les 1 h 40 min 48 s, du 29 décembre à 18 h GMT au 5 janvier à 18 h GMT. « Vidéos fleurs rares », lancé avec le choix `semaine`, les fabrique toutes dans une matrice, trois vidéos à la fois sur six machines chacune, et les range sur MEGA dans `videos/fleurs-rares/a-publier/`, avec leur heure de publication devant le nom. « Publier fleurs rares sur TikTok » les envoie à Buffer, puis les déplace dans `publiees/`. Buffer gratuit n'accepte que 10 publications programmées à la fois : l'envoi se fait donc en quatre passages par jour. Relancer `semaine` ne refait que les vidéos manquantes.
 
-Le programme est écrit dans `regie.py` : premier jour, nombre de vidéos, couleurs de chaque décor. Deux vidéos de suite n'ont jamais le même style.
+Le programme est écrit dans `regie.py` : première publication, nombre de vidéos, couleurs de chaque décor. Deux vidéos de suite n'ont jamais le même style.
 
 - Secret du dépôt : `BUFFER_API_TOKEN`. Avec plusieurs comptes TikTok dans Buffer, ajouter `BUFFER_CHANNEL_ID`.
 - Descriptions, noms et hashtags : `legendes.json`, en anglais, cinq hashtags au plus (limite de TikTok).
