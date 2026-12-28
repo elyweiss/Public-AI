@@ -33,7 +33,7 @@ PREMIERE, ECART = datetime(2026, 12, 28, 19, 5, tzinfo=timezone.utc), timedelta(
 # Peu d'avance dans Buffer : une vidéo prioritaire n'attend que les deux ou trois déjà programmées.
 FENETRE = timedelta(hours=5)
 # Les vidéos de priorite/ attendent la validation : passer à True pour les publier.
-PRIORITE_VALIDEE = False
+PRIORITE_VALIDEE = True
 MORCEAU = 90 * 1024 * 1024  # Buffer refuse plus de 100 Mo par requête.
 
 
