@@ -1,5 +1,5 @@
 name: Connexion MEGA
-description: Installe rclone et configure l'accès « mega: » pour les étapes suivantes
+description: "Installe rclone et configure l'accès MEGA pour les étapes suivantes"
 inputs:
   email:
     description: Secret MEGA_EMAIL
