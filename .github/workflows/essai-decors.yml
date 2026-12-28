@@ -25,6 +25,7 @@ jobs:
           d=${{ matrix.decor }}
           case $d in feux-artifice) c="or galaxie neon";; nouvel-an) c="or rubis bleu";; *) c="braise or crepuscule";; esac
           python scene.py --fleur $d --graine 1 --images 40,75,110 --echelle 0.5 --echantillons 16 --sortie b 2>&1 | grep -E "Time|prête|Error|line|Saved" | tail -20
+          mkdir q; date +"T0 %s"; python scene.py --fleur $d --graine 2 --qualite 4k --images 74,75 --sortie q 2>&1 | grep -E "prête|Saved"; date +"T1 %s"
           python - $d $c <<'P'
           import sys, base64, cv2, couleurs as c
           d, *ps = sys.argv[1:]

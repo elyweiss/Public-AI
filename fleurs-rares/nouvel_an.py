@@ -246,8 +246,8 @@ def lanternes(r, oeil):
         d = 6.0 + 95 * ((i + 0.5) / 46) ** 1.5
         k = int(r.integers(4, 7))
         x0 = (((i * 0.618034 + 0.31) % 1) * 2 - 1) * (0.23 * d + 0.6)
-        if d < 20:  # le milieu reste libre pour l'année
-            x0 = math.copysign(max(abs(x0), 0.12 * d), x0)
+        if d < 45:  # le milieu reste libre pour l'année
+            x0 = math.copysign(max(abs(x0), 0.15 * d + 0.2 * ((i * 0.7548) % 1) * 0.35 * d), x0)
         ph, amp, tour = r.uniform(0, TAU, 3), r.uniform(0.02, 0.07) * d, r.integers(1, 3)
         for j in range(k):
             copies = []
