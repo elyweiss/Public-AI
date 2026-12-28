@@ -42,7 +42,9 @@ header button[aria-pressed="true"] { color: var(--encre); font-weight: 600; back
 .ligne .corps { flex: 1; min-width: 0; }
 .ligne .corps small { display: block; color: var(--doux); }
 .ligne img, .ligne .vide { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; flex: none; }
-.ligne select { max-width: 45%; }
+.ligne { flex-wrap: wrap; }
+.ligne .corps { flex-basis: 140px; }
+.ligne select { max-width: 100%; }
 .ligne .vide { border: 1px dashed var(--doux); }
 .champ { display: grid; gap: 6px; }
 .champ textarea { width: 100%; min-height: 84px; resize: vertical; }

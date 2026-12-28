@@ -1,5 +1,6 @@
 import {
-  AUDIOS, IMAGES, LANGUES, FORMATS, erreurFichier, erreurNom, extension, lireScenario, nettoyerNom, racine, trouver, verifierDepot,
+  AUDIOS, IMAGES, LANGUES, FORMATS, ajouterPhoto, erreurFichier, erreurNom, extension, lireScenario, nettoyerNom, nomLibre, racine, retirerPhoto,
+  trouver, verifierDepot,
 } from "./regles.js";
 
 const $ = (id) => document.getElementById(id);
@@ -101,6 +102,33 @@ async function choisirNom(texte) {
   etat.occupe = false;
 }
 
+/** Change les photos nommées dans le scénario, sans toucher à la langue ni au format choisis dans la page. */
+function reecrire(texte) {
+  const { langue, format } = etat;
+  choisirScenario(texte);
+  Object.assign(etat, { langue, format });
+  garder();
+}
+
+/** Donne un rôle à une photo déposée : la page l'écrit dans le scénario. */
+function donnerRole(x, role) {
+  const attendue = etat.scenario.photos.find((a) => a.nom === role);
+  etat.inconnues = etat.inconnues.filter((y) => y !== x);
+  liberer([x]);
+  if (role === "retirer") return;
+  if (attendue) { placerPhoto(x.fichier, attendue.nom); return; }
+  const nom = nomLibre(x.fichier.name, [...etat.scenario.photos, ...etat.photos].map((a) => a.nom));
+  etat.photos.push({ nom, fichier: x.fichier, apercu: URL.createObjectURL(x.fichier) });
+  reecrire(ajouterPhoto(etat.texte, /^\d+$/.test(role) ? Number(role) : role, nom));
+}
+
+/** Les photos sans rôle deviennent les images de départ des scènes libres, dans l'ordre de leurs noms. */
+function uneParScene() {
+  const libres = etat.scenario.scenes.filter((s) => !s.image).map((s) => s.ordre);
+  const photos = [...etat.inconnues].sort((a, b) => a.fichier.name.localeCompare(b.fichier.name, "fr", { numeric: true }));
+  photos.slice(0, libres.length).forEach((x, i) => donnerRole(x, String(libres[i])));
+}
+
 function choisirScenario(texte) {
   etat.texte = texte;
   etat.edition = null;
@@ -109,17 +137,16 @@ function choisirScenario(texte) {
   etat.format = etat.scenario.format || etat.format;
   etat.messages = [];
   // Les photos déjà déposées sont replacées d'après le nouveau scénario.
-  const deja = [...etat.photos, ...etat.inconnues].map((p) => p.fichier);
+  const deja = [...etat.photos, ...etat.inconnues];
   liberer([...etat.photos, ...etat.inconnues]);
   etat.photos = []; etat.inconnues = [];
-  deja.forEach(ajouterPhoto);
+  deja.forEach((x) => deposerPhoto(x.fichier, x.nom));
   garder();
 }
 
 const liberer = (photos) => photos.forEach((p) => URL.revokeObjectURL(p.apercu));
 
-function ajouterPhoto(fichier) {
-  const nom = fichier.name.normalize("NFC");
+function deposerPhoto(fichier, nom = fichier.name.normalize("NFC")) {
   const attendue = etat.scenario?.photos.find((p) => trouver(p.nom, [{ nom }]));
   if (attendue) placerPhoto(fichier, attendue.nom);
   else etat.inconnues.push({ fichier, apercu: URL.createObjectURL(fichier) });
@@ -143,7 +170,7 @@ async function recevoirFichiers(fichiers, attendu) {
     if (erreur) etat.messages.push(erreur);
     else if (type === "txt") etat.transcription = (await f.text()).replace(/^\ufeff/, "").trim();
     else if (AUDIOS.includes(type)) etat.audio = f;
-    else if (IMAGES.includes(type)) { if (attendu) placerPhoto(f, attendu); else ajouterPhoto(f); }
+    else if (IMAGES.includes(type)) { if (attendu) placerPhoto(f, attendu); else deposerPhoto(f); }
   }
   garder();
   dessiner();
@@ -289,6 +316,16 @@ function carteScenario() {
   );
 }
 
+function resumePhotos(s) {
+  const n = s.scenes.length, fournies = s.scenes.filter((x) => x.image).length, inspirees = s.scenes.filter((x) => Object.keys(x.modeles).length).length;
+  const morceaux = [
+    fournies && `${fournies} avec votre photo comme image de départ`,
+    inspirees && `${inspirees} avec une image créée d'après vos photos modèles`,
+    n - fournies - inspirees && `${n - fournies - inspirees} avec une image créée à partir du texte seul`,
+  ].filter(Boolean);
+  return `Les photos sont facultatives. ${n} scène${n > 1 ? "s" : ""} : ${morceaux.join(", ")}.`;
+}
+
 function carteFichiers() {
   const s = etat.scenario;
   const lignes = s.photos.map((attendue) => {
@@ -296,26 +333,36 @@ function carteFichiers() {
     return el("div", { className: "ligne" },
       photo ? el("img", { src: photo.apercu, alt: "" }) : el("span", { className: "vide" }),
       el("div", { className: "corps" }, photo ? photo.nom : attendue.nom, el("small", {}, photo ? attendue.role : `${attendue.role}, à ajouter`)),
-      !etat.envoi && bouton(photo ? "Changer" : "Choisir", () => choisirFichier(TYPES_PHOTO, false, attendue.nom)));
+      !etat.envoi && el("div", { className: "actions" },
+        bouton(photo ? "Changer" : "Choisir", () => choisirFichier(TYPES_PHOTO, false, attendue.nom)),
+        bouton(photo ? "Retirer" : "Sans photo", modifier(() => {
+          liberer(etat.photos.filter((x) => x === photo));
+          etat.photos = etat.photos.filter((x) => x !== photo);
+          reecrire(retirerPhoto(etat.texte, attendue.nom));
+        }), { ariaLabel: `${photo ? "Retirer" : "Se passer de"} ${attendue.nom}` })));
   });
   const manquantes = s.photos.filter((a) => !trouver(a.nom, etat.photos));
   const inconnues = etat.inconnues.map((x) => el("div", { className: "ligne" },
     el("img", { src: x.apercu, alt: "" }),
-    el("div", { className: "corps" }, x.fichier.name, el("small", {}, "Ce nom n'est pas dans le scénario")),
+    el("div", { className: "corps" }, x.fichier.name, el("small", {}, "À quoi sert cette photo ?")),
     el("select", { ariaLabel: `Rôle de ${x.fichier.name}`, onchange: modifier((e) => {
-      const nom = e.target.value;
-      etat.inconnues = etat.inconnues.filter((y) => y !== x);
-      liberer([x]);
-      if (nom !== "retirer") placerPhoto(x.fichier, nom);
+      donnerRole(x, e.target.value);
     }) },
     el("option", { value: "", disabled: true, selected: true }, "C'est…"),
     manquantes.map((a) => el("option", { value: a.nom }, a.nom)),
+    !s.meta.avatar && el("option", { value: "avatar" }, "Le personnage"),
+    !s.meta.produit && el("option", { value: "produit" }, "Le produit"),
+    el("option", { value: "modele" }, "Un modèle, toutes les scènes"),
+    s.scenes.filter((sc) => !sc.image).map((sc) => el("option", { value: String(sc.ordre) }, `Image de départ, scène ${sc.ordre}`)),
     el("option", { value: "retirer" }, "Retirer"))));
 
   return carte(
     el("h2", {}, "Fichiers"),
-    s.photos.length ? null : p("Ce scénario ne demande aucune photo.", "doux"),
+    p(resumePhotos(s), "doux"),
     lignes, inconnues,
+    !etat.envoi && el("div", { className: "actions" },
+      bouton("Ajouter des photos", () => choisirFichier(TYPES_PHOTO, true)),
+      etat.inconnues.length > 1 && bouton("Une photo par scène, dans l'ordre", modifier(uneParScene))),
     el("div", { className: "ligne" },
       el("div", { className: "corps" }, etat.audio ? etat.audio.name : "Voix à cloner",
         el("small", {}, etat.audio ? "Voix à cloner" : "Facultatif. Sans audio, votre voix habituelle est utilisée.")),
@@ -426,7 +473,7 @@ function carteModification(d) {
     el("div", { className: "choix" },
       choix("Langue de la voix", "langue", OPTIONS_LANGUE), choix("Format", "format", OPTIONS_FORMAT)),
     editeurScenario(e, (s) => { envoyer.disabled = s.erreurs.length > 0; }),
-    p("Les photos et la voix déjà déposées sont réutilisées. Gardez leurs noms dans le scénario.", "doux"),
+    p("Les photos et la voix déjà déposées sont réutilisées. Vous pouvez retirer une photo du texte, mais pas en ajouter une nouvelle : pour cela, créez un nouveau projet.", "doux"),
     courant.erreur && el("p", { className: "erreur", role: "alert" }, courant.erreur),
     el("div", { className: "actions" }, envoyer, bouton("Annuler", () => { courant.edition = null; courant.erreur = ""; dessiner(); })));
 }

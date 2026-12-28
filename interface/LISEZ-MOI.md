@@ -28,6 +28,19 @@ Relancer ce workflow après un changement de mot de passe, de jeton ou de code. 
 
 `node outils/fichier-unique.mjs worker.js` fabrique un seul fichier à coller dans l'éditeur Cloudflare (Workers & Pages, Create Worker, Edit code). Les étapes 2 et 3 sont alors inutiles : ajouter dans Settings, Variables and Secrets, deux secrets `JETON_GITHUB` (la valeur de `AI_WORKFLOW_TOKEN`) et `MOT_DE_PASSE`. Recoller le fichier après chaque changement de code.
 
+## Photos : plusieurs, une seule ou aucune
+
+Aucune photo n'est obligatoire. Chaque scène suit la première règle qui lui correspond :
+
+| Dans le scénario | Image de départ de la scène |
+|---|---|
+| `image: photo.png` dans la scène | votre photo, recadrée |
+| `avatar:`, `produit:` ou `references: a.png, b.png` en haut | créée d'après ces photos et le texte `visuel` |
+| `references: b.png` dans la scène | créée d'après ces seules photos |
+| `references: aucune` dans la scène, ou aucune photo nommée | créée à partir du texte `visuel` seul |
+
+Quatre photos modèles au plus par image. La page écrit ces lignes elle-même quand on donne un rôle à une photo, et « Sans photo » les retire.
+
 ## Modifier un projet
 
 - **Avant l'envoi :** « Modifier » sur le nom ou sur `scenario.md`.
@@ -36,7 +49,7 @@ Relancer ce workflow après un changement de mot de passe, de jeton ou de code. 
 
 ## Limites
 
-- 95 Mo par fichier, 40 fichiers par projet.
+- 95 Mo par fichier, 100 fichiers par projet.
 - Photos en PNG, JPG ou WebP. Les photos HEIC d'iPhone sont refusées, car la chaîne ne les lit pas.
 - Un seul mot de passe, partagé par toutes les personnes qui utilisent la page.
 - « Mes vidéos » montre les 100 derniers brouillons.
