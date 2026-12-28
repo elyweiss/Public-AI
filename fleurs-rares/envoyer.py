@@ -29,6 +29,10 @@ API = os.environ.get("BUFFER_API", "https://api.buffer.com")
 DEPOT = os.environ.get("BUFFER_DEPOT", "https://uploads.buffer.com/uploads")
 VIDEOS = "mega:videos/fleurs-rares"
 FENETRE = timedelta(hours=14)
+# La semaine a commencé plus tôt que prévu : chaque vidéo part 24 h 35 avant l'heure de son nom.
+# Les noms ne changent pas, car regie.py s'en sert pour ne pas refaire une vidéo.
+AVANCE = timedelta(hours=24, minutes=35)
+ECART = timedelta(days=7) / 100
 MORCEAU = 90 * 1024 * 1024  # Buffer refuse plus de 100 Mo par requête.
 
 
@@ -203,18 +207,22 @@ def main():
     dues = []
     for nom in lister(f"{VIDEOS}/a-publier"):
         m = re.match(r"(\d{8}T\d{4})_", nom)
-        heure = m and datetime.strptime(m[1], "%Y%m%dT%H%M").replace(tzinfo=timezone.utc)
+        heure = m and datetime.strptime(m[1], "%Y%m%dT%H%M").replace(tzinfo=timezone.utc) - AVANCE
         if heure and heure < maintenant + FENETRE:
             dues.append((heure, nom))
     print(f"{len(dues)} vidéo(s) à envoyer à Buffer")
     if not dues:
         return
     organisation, chaine = chaine_tiktok()
-    libre = datetime.min.replace(tzinfo=timezone.utc)
+    pris = set()
     for heure, nom in dues:
-        # Une vidéo en retard passe dès que possible, à 10 minutes de la précédente.
-        quand = max(heure, datetime.now(timezone.utc) + timedelta(minutes=5), libre)
-        libre = quand + timedelta(minutes=10)
+        # Une vidéo en retard se glisse à mi-chemin entre deux autres, pour ne pas publier deux fois de suite.
+        quand = heure
+        if quand < datetime.now(timezone.utc) + timedelta(minutes=5):
+            quand += ECART / 2
+            while quand < datetime.now(timezone.utc) + timedelta(minutes=5) or quand in pris:
+                quand += ECART
+        pris.add(quand)
         rclone("copyto", f"{VIDEOS}/a-publier/{nom}", "publier.mp4")
         programmer(Path("publier.mp4"), nom, quand, chaine, organisation, a.mode)
         rclone("moveto", f"{VIDEOS}/a-publier/{nom}", f"{VIDEOS}/publiees/{nom}")
