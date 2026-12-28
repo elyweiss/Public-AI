@@ -2,8 +2,8 @@
 """Stage 1 : une image par scene, avec les photos de <projet>/inputs comme modeles.
 
 - "image: nom.png" dans une scene du scenario : la photo de inputs est utilisee telle quelle.
-- sinon, FLUX.2 klein (Cloudflare Workers AI) compose la scene a partir des
-  photos "avatar" et "produit" du scenario. FLUX.1 schnell n'accepte pas de photo en entree.
+- sinon, FLUX.2 klein (Cloudflare Workers AI) cree l'image a partir du texte "visuel", avec
+  0 a 4 photos modeles : "avatar", "produit" et "references" du scenario.
 
 Secrets : CF_ACCOUNT_ID, CF_API_TOKEN. Les journaux sont publics : ni prompt ni texte affiche.
 """
@@ -25,12 +25,29 @@ from generate_images import ErreurImage, detail_erreur
 
 MODELE = "@cf/black-forest-labs/flux-2-klein-4b"
 COTE_MAX = 511  # Cloudflare refuse les photos de 512 pixels et plus
+PHOTOS_MAX = 4  # limite du modele
 ROLES = {
-    "avatar": "Image {n} is the man, full body: keep exactly his build, clothes and shoes. ",
-    "visage": "Image {n} is a close-up of the same man: keep exactly his face, haircut, skin tone, the thin shape of his "
-              "glasses, and the exact lettering of the logo on his t-shirt. ",
-    "produit": "Image {n} is the bag: keep exactly its shape, size, colour, material and logo. ",
+    "avatar": "Image {n} is the main person: keep exactly the same face, build, clothes and shoes. ",
+    "visage": "Image {n} is a close-up of the same person: keep exactly the face, haircut, skin tone, the thin shape of "
+              "the glasses if there are any, and the exact lettering of any logo on the clothes. ",
+    "produit": "Image {n} is the product: keep exactly its shape, size, colour, material and logo. ",
+    "modele": "Image {n} is a reference photo: when its subject appears in the scene, keep exactly its look, shape, "
+              "colours and markings. ",
 }
+
+
+def rediger(visuel, roles):
+    """Consigne de FLUX.2, selon les photos vraiment fournies."""
+    p = "".join(ROLES["modele" if r.startswith("modele") else r].format(n=n) for n, r in enumerate(roles, 1))
+    p += f"Create one realistic photograph, the first moment of this scene: {visuel} "
+    if roles:
+        p += "The place comes from the scene, never from the plain background of the reference images. "
+    if "produit" in roles:
+        p += "There is exactly one copy of the product in the whole picture. "
+    if "avatar" in roles:
+        p += "The main person appears only once and keeps the same look, glasses included if there are any. "
+    return p + ("Any person has a correct human anatomy, two arms, two hands. "
+                "One single full-frame photo, no collage, no caption.")
 
 
 def ouvrir(chemin):
@@ -122,7 +139,7 @@ def main():
                 for role, nom in s["references"].items():
                     p = ouvrir(trouver(entrees, nom))
                     sources.append((role, p))
-                    if role == "avatar" and p.height > 1.3 * p.width:
+                    if role == "avatar" and len(s["references"]) < PHOTOS_MAX and p.height > 1.3 * p.width:
                         # Photo en pied : le visage serait trop petit une fois la photo reduite.
                         sources.append(("visage", p.crop((0, 0, p.width, round(p.height * 0.45)))))
                 photos = []
@@ -131,12 +148,8 @@ def main():
                     tampon = io.BytesIO()
                     p.save(tampon, "PNG")
                     photos.append(tampon.getvalue())
-                roles = "".join(ROLES[role].format(n=n) for n, (role, _) in enumerate(sources, 1))
-                prompt = (f"{roles}Create one realistic photograph, the first moment of this scene: {s['visuel']} "
-                          "The place comes from the scene, never from the plain background of the reference images. "
-                          "There is exactly one bag in the whole picture. The man always wears his glasses. "
-                          "Correct human anatomy, two arms, two hands. One single full-frame photo, no collage, no caption.")
-                im, origine = generer(compte, jeton, prompt, photos, *taille, s["graine"]), "generee"
+                prompt = rediger(s["visuel"], [role for role, _ in sources])
+                im, origine = generer(compte, jeton, prompt, photos, *taille, s["graine"]), f"generee, {len(photos)} photo(s) modele(s)"
             ImageOps.fit(im, taille, Image.LANCZOS).save(sortie / Path(s["photo"]).name)
             print(f"{f.stem} : {origine}, {taille[0]}x{taille[1]}")
     except ErreurImage as e:

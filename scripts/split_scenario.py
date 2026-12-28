@@ -22,11 +22,34 @@ IMAGES = 73
 REGLAGES_VOIX = "pub-avatar-video/reglages.json"
 CONSIGNE_VIDEO = ("Realistic video, slow, smooth and natural motion. {visuel} The face, clothes, logo and bag stay "
                   "identical and stable. The camera stays perfectly still.")
+# Sans le couple avatar + produit, rien ne dit qu'il y a un visage ou un sac dans la scene.
+CONSIGNE_VIDEO_LIBRE = ("Realistic video, slow, smooth and natural motion. {visuel} Every person, object and logo stays "
+                        "identical and stable. The camera stays perfectly still.")
+PHOTOS_MAX = 4  # limite de FLUX.2 klein
 
 
 def nom_ressource(valeur: str) -> str:
     """ressources/homme-face.png -> homme-face.png, cherche dans <projet>/inputs sur MEGA."""
     return Path(valeur).name
+
+
+def references_scene(meta: dict, demande: str) -> dict:
+    """Photos modeles d'une scene : {role: nom}. Aucune photo est un choix valable.
+
+    En-tete : avatar, produit, et references (liste separee par des virgules).
+    Une scene peut remplacer le tout avec son propre champ references, ou "aucune".
+    """
+    roles = {c: nom_ressource(meta[c]) for c in ("avatar", "produit") if meta.get(c)}
+    if demande.lower() == "aucune":
+        return {}
+    noms = [n for n in (nom_ressource(x.strip()) for x in (demande or meta.get("references", "")).split(",")) if n]
+    if demande:
+        roles = {c: n for c, n in roles.items() if n.lower() in {x.lower() for x in noms}}
+    autres = []
+    for n in noms:
+        if n.lower() not in {x.lower() for x in (*roles.values(), *autres)}:
+            autres.append(n)
+    return {**roles, **{f"modele{i}": n for i, n in enumerate(autres, 1)}}
 
 
 def parse_scenario(text: str):
@@ -47,6 +70,7 @@ def parse_scenario(text: str):
                 "visuel": "",
                 "voix": "",
                 "image": "",
+                "references": "",
             }
             continue
         if current is None and ":" in line:
@@ -55,7 +79,7 @@ def parse_scenario(text: str):
         elif current is not None and ":" in line:
             k, v = line.split(":", 1)
             key = k.strip().lower()
-            if key in {"visuel", "voix", "image"}:
+            if key in {"visuel", "voix", "image", "references"}:
                 current[key] = v.strip()
     if current:
         scenes.append(current)
@@ -100,7 +124,6 @@ def main():
     for ancien in scenes_dir.glob("*.json"):
         ancien.unlink()
 
-    references = {c: nom_ressource(meta[c]) for c in ("avatar", "produit") if meta.get(c)}
     scene_ids = []
     brief_scenes = []
 
@@ -111,6 +134,11 @@ def main():
             print(f"ERR_INCOMPLETE_SCENE:{num}-{sid}", file=sys.stderr)
             sys.exit(1)
 
+        references = references_scene(meta, sc["references"])
+        if not sc["image"] and len(references) > PHOTOS_MAX:
+            print(f"ERR_TROP_DE_PHOTOS:{num}-{sid}:{len(references)} photos, {PHOTOS_MAX} au plus", file=sys.stderr)
+            sys.exit(1)
+
         try:
             detected = detect(sc["voix"])
             if not detected.startswith(args.langue):
@@ -119,11 +147,12 @@ def main():
             pass
 
         seed_hash = int(hashlib.sha256(f"{args.project}:{sid}:{num}".encode()).hexdigest()[:8], 16) % 2147483647
+        consigne = CONSIGNE_VIDEO if set(references) == {"avatar", "produit"} else CONSIGNE_VIDEO_LIBRE
         scene_obj = {
             "ordre": sc["ordre"],
             "photo": f"images/{num}-{sid}.png",
             "visuel": sc["visuel"],
-            "texte": CONSIGNE_VIDEO.format(visuel=sc["visuel"]),
+            "texte": consigne.format(visuel=sc["visuel"]),
             "image_fournie": nom_ressource(sc["image"]),
             "references": references,
             "graine": seed_hash,
