@@ -18,6 +18,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleurs  # noqa: E402
 import nature  # noqa: E402
+import nouvel_an  # noqa: E402,F401 (ajoute ses décors à ceux de nature.py)
 
 IPS = 30
 BOUCLE = 150  # 5 secondes
