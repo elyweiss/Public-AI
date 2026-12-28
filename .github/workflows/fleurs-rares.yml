@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       fleur:
-        description: "Fleur ou décor ; « collection » : les dix vidéos de collection.json ; « essai » : un test court par décor"
+        description: "Fleur ou décor ; « collection » : les dix vidéos de collection.json ; « essai » : un test court par décor ; « semaine » : les vidéos du jour, si le lancement de 0 h GMT a manqué"
         required: true
         default: collection
         type: choice
@@ -36,6 +36,7 @@ on:
           - foret
           - automne
           - essai
+          - semaine
       couleurs:
         description: "Couleurs d'une fleur seule : galaxie, braise, glacier, aurore, crepuscule, emeraude, opale, rubis, neon, lune, rouge, violet, blanc, bleu, turquoise, rose, or, vert, noir (ou « toutes »)"
         required: true
