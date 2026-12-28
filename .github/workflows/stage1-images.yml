@@ -71,7 +71,8 @@ jobs:
       - name: Tirer les references depuis Mega /inputs/
         run: |
           mkdir -p work/inputs work/stage1_images
-          rclone copy "mega:${PROJECT_NAME}/inputs" work/inputs > /tmp/mega_get.log 2>&1 || { echo "ERR_MEGA_INPUTS"; rm -f /tmp/mega_get.log; exit 1; }
+          # Code 3 : dossier absent. Un projet sans aucune photo est valable.
+          rclone copy "mega:${PROJECT_NAME}/inputs" work/inputs > /tmp/mega_get.log 2>&1 || [ $? -eq 3 ] || { echo "ERR_MEGA_INPUTS"; rm -f /tmp/mega_get.log; exit 1; }
           rm -f /tmp/mega_get.log
           echo "Inputs count: $(find work/inputs -type f | wc -l)"
 

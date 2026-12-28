@@ -125,6 +125,52 @@ async function lancer(requete, env, id) {
   return json({ ok: true });
 }
 
+async function lireScenarioDepot(env, id) {
+  const { fiche } = await exiger(env, id);
+  const present = await gh.lireFichier(env, cheminScenario(fiche.projet));
+  if (!present) throw new Refus(404, "scenario.md n'est plus dans le dépôt privé.");
+  return json({ projet: fiche.projet, langue: fiche.langue, format: fiche.format, texte: present.texte });
+}
+
+/** Change le scénario d'un projet arrêté ou fini, puis relance. Le nom ne change que si rien n'est encore sur MEGA. */
+async function modifier(requete, env, id) {
+  const { fiche } = await exiger(env, id);
+  if (!fiche.scenario || !fiche.copie) throw new Refus(409, "L'envoi de ce projet n'est pas terminé.");
+  const execution = await gh.lireExecution(env, fiche.superviseur || fiche.copie);
+  if (execution && execution.status !== "completed") throw new Refus(409, "Ce projet tourne encore. Attendez la fin, ou arrêtez-le sur GitHub.");
+
+  const { projet, texte, langue, format } = await requete.json();
+  const renomme = projet !== fiche.projet;
+  if (renomme && fiche.superviseur) throw new Refus(400, "Ce projet a déjà son dossier sur MEGA : son nom ne peut plus changer.");
+  const erreurs = verifierDepot({ projet, texte, langue, format, fichiers: fiche.fichiers });
+  if (erreurs.length) throw new Refus(400, erreurs[0], { erreurs });
+
+  const present = await gh.lireFichier(env, cheminScenario(projet));
+  if (renomme && present && !memeTexte(present.texte, texte)) throw new Refus(409, `Le projet ${projet} existe déjà avec un autre scénario.`);
+  if (!present || !memeTexte(present.texte, texte)) await gh.ecrireFichier(env, cheminScenario(projet), texte, `Modifie le scénario ${projet}`, present?.sha);
+
+  const ancien = fiche.projet;
+  Object.assign(fiche, { projet, langue, format });
+  if (renomme) await gh.ecrireFiche(env, id, fiche);
+  if (renomme && !fiche.remplacer) {
+    const reste = await gh.lireFichier(env, cheminScenario(ancien));
+    if (reste) await gh.supprimerFichier(env, cheminScenario(ancien), `Renomme ${ancien} en ${projet}`, reste.sha);
+  }
+
+  if (!fiche.superviseur) {
+    await gh.ecrireFiche(env, id, fiche);
+    return lancer(requete, env, id);
+  }
+  // Les fichiers sont déjà sur MEGA : on repart directement du stage 0.
+  const lance = await gh.lancerWorkflow(env, "supervisor.yml", {
+    project_name: projet, scenario_path: "", langue, aspect_ratio: format, start_from_stage: "plan", scene_id: "all",
+  });
+  if (!lance) throw new Refus(502, "GitHub n'a pas confirmé le lancement. Regardez l'onglet Actions avant de recommencer.");
+  fiche.superviseur = lance;
+  await gh.ecrireFiche(env, id, fiche);
+  return json({ ok: true });
+}
+
 async function suivre(env, id) {
   const { fiche } = await exiger(env, id);
   const [copie, superviseur, taches] = await Promise.all([
@@ -132,7 +178,7 @@ async function suivre(env, id) {
     fiche.superviseur ? gh.lireExecution(env, fiche.superviseur) : null,
     fiche.superviseur ? gh.lireTaches(env, fiche.superviseur) : [],
   ]);
-  return json({ id, projet: fiche.projet, langue: fiche.langue, format: fiche.format, ...resumer(fiche, copie, superviseur, taches) });
+  return json({ id, projet: fiche.projet, lance: Boolean(fiche.superviseur), ...resumer(fiche, copie, superviseur, taches) });
 }
 
 async function lister(env) {
@@ -161,12 +207,14 @@ async function api(requete, env, url) {
   if (m === "POST" && chemin === "/depots") return creer(requete, env);
   let r = chemin.match(/^\/projets\/([^/]{1,80})$/);
   if (r && m === "GET") return verifierNom(env, decodeURIComponent(r[1]));
-  r = chemin.match(/^\/depots\/(\d{1,15})(?:\/(lancer|fichiers\/(\d{3})))?$/);
+  r = chemin.match(/^\/depots\/(\d{1,15})(?:\/(lancer|scenario|fichiers\/(\d{3})))?$/);
   if (r) {
     const id = Number(r[1]);
     if (!r[2] && m === "GET") return suivre(env, id);
     if (!r[2] && m === "DELETE") return supprimer(env, id);
     if (r[2] === "lancer" && m === "POST") return lancer(requete, env, id);
+    if (r[2] === "scenario" && m === "GET") return lireScenarioDepot(env, id);
+    if (r[2] === "scenario" && m === "PUT") return modifier(requete, env, id);
     if (r[3] && m === "PUT") return recevoir(requete, env, id, r[3]);
   }
   throw new Refus(404, "Adresse inconnue.");

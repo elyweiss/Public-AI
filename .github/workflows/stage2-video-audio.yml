@@ -109,7 +109,7 @@ jobs:
         run: |
           mkdir -p voix entrees
           rclone copy "mega:$PROJECT_NAME/inputs" entrees --ignore-case \
-            --include "*.{wav,mp3,m4a,aac,ogg,opus,flac,txt}"
+            --include "*.{wav,mp3,m4a,aac,ogg,opus,flac,txt}" || [ $? -eq 3 ]
           rclone copy "mega:$PROJECT_NAME/stage2_raw/voix" voix >/dev/null 2>&1 || true
       - name: Choisir la voix et installer Qwen3-TTS
         run: |
