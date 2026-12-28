@@ -40,8 +40,6 @@ jobs:
       PROJECT_NAME: ${{ inputs.project_name }}
       COMPOSITION_ID: ${{ inputs.composition_id }}
       OUTPUT_FILE: ${{ inputs.output_filename }}
-      MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
-      MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
 
     steps:
       - name: Checkout Public-AI
@@ -59,13 +57,17 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg
           cd remotion && npm ci --silent
 
+      - name: Connexion MEGA
+        uses: ./.github/actions/mega
+        with:
+          email: ${{ secrets.MEGA_EMAIL }}
+          password: ${{ secrets.MEGA_PASSWORD }}
+
       - name: Connexion Mega & telechargement /stage3_ready/
         run: |
-          mega-login "$MEGA_EMAIL" "$MEGA_PASSWORD" > /tmp/mega_auth.log 2>&1 || { echo "ERR_MEGA_LOGIN"; rm -f /tmp/mega_auth.log; exit 1; }
-          rm -f /tmp/mega_auth.log
           mkdir -p remotion/public/media work/stage4_output
-          mega-get "/${PROJECT_NAME}/stage3_ready/manifest.json" remotion/public/manifest.json > /dev/null 2>&1 || { echo "ERR_STAGE3_NOT_READY"; exit 1; }
-          mega-get "/${PROJECT_NAME}/stage3_ready/" remotion/public/media/ > /dev/null 2>&1
+          rclone copyto "mega:${PROJECT_NAME}/stage3_ready/manifest.json" remotion/public/manifest.json > /dev/null 2>&1 || { echo "ERR_STAGE3_NOT_READY"; exit 1; }
+          rclone copy "mega:${PROJECT_NAME}/stage3_ready" remotion/public/media > /dev/null 2>&1
 
       - name: Rendu video HD avec Remotion
         run: |
@@ -89,13 +91,11 @@ jobs:
 
       - name: Uploader vers Mega /stage4_output/
         run: |
-          mega-mkdir -p "/${PROJECT_NAME}/stage4_output" > /dev/null 2>&1 || true
-          mega-put -c "work/stage4_output/${OUTPUT_FILE}" "/${PROJECT_NAME}/stage4_output/${OUTPUT_FILE}" > /dev/null 2>&1 || { echo "ERR_UPLOAD_FINAL"; exit 1; }
-          mega-put -c "work/stage4_output/render_summary.json" "/${PROJECT_NAME}/stage4_output/render_summary.json" > /dev/null 2>&1
+          rclone copyto "work/stage4_output/${OUTPUT_FILE}" "mega:${PROJECT_NAME}/stage4_output/${OUTPUT_FILE}" > /dev/null 2>&1 || { echo "ERR_UPLOAD_FINAL"; exit 1; }
+          rclone copyto "work/stage4_output/render_summary.json" "mega:${PROJECT_NAME}/stage4_output/render_summary.json" > /dev/null 2>&1
           echo "Stage 4 complete."
 
       - name: Nettoyage logs temporaires
         if: always()
         run: |
-          rm -f /tmp/remotion.log /tmp/mega_auth.log
-          mega-logout > /dev/null 2>&1 || true
+          rm -f /tmp/remotion.log

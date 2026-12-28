@@ -59,7 +59,7 @@ jobs:
 
   images:
     needs: [plan]
-    if: ${{ always() && (inputs.start_from_stage == 'images' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
+    if: ${{ !cancelled() && (inputs.start_from_stage == 'images' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
     uses: ./.github/workflows/stage1-images.yml
     with:
       project_name: ${{ inputs.project_name }}
@@ -67,9 +67,10 @@ jobs:
       aspect_ratio: ${{ inputs.aspect_ratio }}
     secrets: inherit
 
+  # Le stage 2 fait la voix puis les videos, a partir des images du stage 1.
   voix:
-    needs: [plan]
-    if: ${{ always() && (inputs.start_from_stage == 'voix' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
+    needs: [images]
+    if: ${{ !cancelled() && (inputs.start_from_stage == 'voix' || inputs.start_from_stage == 'videos' || needs.images.result == 'success') }}
     uses: ./.github/workflows/stage2-video-audio.yml
     with:
       project_name: ${{ inputs.project_name }}
@@ -79,8 +80,8 @@ jobs:
     secrets: inherit
 
   montage:
-    needs: [images, voix]
-    if: ${{ always() && (inputs.start_from_stage == 'montage' || (needs.images.result == 'success' && needs.voix.result == 'success')) }}
+    needs: [voix]
+    if: ${{ !cancelled() && (inputs.start_from_stage == 'montage' || needs.voix.result == 'success') }}
     uses: ./.github/workflows/stage3-prepare.yml
     with:
       project_name: ${{ inputs.project_name }}
@@ -89,7 +90,7 @@ jobs:
 
   render:
     needs: [montage]
-    if: ${{ always() && needs.montage.result == 'success' }}
+    if: ${{ !cancelled() && needs.montage.result == 'success' }}
     uses: ./.github/workflows/stage4-remotion.yml
     with:
       project_name: ${{ inputs.project_name }}

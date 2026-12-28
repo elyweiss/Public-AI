@@ -1,0 +1,30 @@
+name: Connexion MEGA
+description: Installe rclone et configure l'accès « mega: » pour les étapes suivantes
+inputs:
+  email:
+    description: Secret MEGA_EMAIL
+    required: true
+  password:
+    description: Secret MEGA_PASSWORD
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MEGA_EMAIL: ${{ inputs.email }}
+        MEGA_PASSWORD: ${{ inputs.password }}
+      run: |
+        if [ -z "$MEGA_EMAIL" ] || [ -z "$MEGA_PASSWORD" ]; then
+          echo "::error::secrets MEGA_EMAIL et MEGA_PASSWORD requis"; exit 1
+        fi
+        # Le paquet Ubuntu de rclone est compilé sans le support MEGA.
+        curl -fsSL --retry 4 https://rclone.org/install.sh | sudo bash >/dev/null
+        masque=$(rclone obscure "$MEGA_PASSWORD")
+        echo "::add-mask::$masque"
+        {
+          echo "RCLONE_CONFIG_MEGA_TYPE=mega"
+          echo "RCLONE_CONFIG_MEGA_USER=$MEGA_EMAIL"
+          echo "RCLONE_CONFIG_MEGA_PASS=$masque"
+          echo "RCLONE_RETRIES=6"
+        } >> "$GITHUB_ENV"

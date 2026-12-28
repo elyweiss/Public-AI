@@ -59,7 +59,6 @@ jobs:
       LANGUE: ${{ inputs.langue }}
       ASPECT_RATIO: ${{ inputs.aspect_ratio }}
       PRIVATE_REPO: elyweiss/Private-Ai
-      PRIVATE_REPO_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
 
     steps:
       - name: Checkout Public-AI
@@ -69,12 +68,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ env.PRIVATE_REPO }}
-          token: ${{ env.AI_WORKFLOW_TOKEN }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: private
 
       - name: Installer dependances legeres open source
         run: |
-          python3 -m pip install --quiet langdetect jsonschema
+          python3 -m pip install --quiet --break-system-packages langdetect jsonschema
 
       - name: Decouper le scenario et generer les JSON (mode discret)
         id: split

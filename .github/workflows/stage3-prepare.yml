@@ -31,9 +31,6 @@ jobs:
       PROJECT_NAME: ${{ inputs.project_name }}
       SERIE: ${{ inputs.serie }}
       PRIVATE_REPO: elyweiss/Private-Ai
-      MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
-      MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
-      PRIVATE_REPO_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
 
     steps:
       - name: Checkout Public-AI
@@ -43,21 +40,26 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ env.PRIVATE_REPO }}
-          token: ${{ env.PRIVATE_REPO_TOKEN }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: private
 
       - name: Installer dependances & connexion Mega
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg
-          mega-login "$MEGA_EMAIL" "$MEGA_PASSWORD" > /tmp/mega_auth.log 2>&1 || { echo "ERR_MEGA_LOGIN"; rm -f /tmp/mega_auth.log; exit 1; }
-          rm -f /tmp/mega_auth.log
+
+      - name: Connexion MEGA
+        uses: ./.github/actions/mega
+        with:
+          email: ${{ secrets.MEGA_EMAIL }}
+          password: ${{ secrets.MEGA_PASSWORD }}
 
       - name: Verifier READY.json du Stage 2 avant de continuer
         run: |
           mkdir -p work/stage1_images work/stage2_raw work/stage3_ready public/media
-          mega-get "/${PROJECT_NAME}/stage2_raw/READY.json" work/stage2_raw/ > /dev/null 2>&1 || { echo "ERR_STAGE2_NOT_READY"; exit 1; }
-          mega-get "/${PROJECT_NAME}/stage1_images/" work/stage1_images/ > /dev/null 2>&1 || true
-          mega-get "/${PROJECT_NAME}/stage2_raw/" work/stage2_raw/ > /dev/null 2>&1
+          rclone copyto "mega:${PROJECT_NAME}/stage2_raw/READY.json" work/stage2_raw/READY.json > /dev/null 2>&1 || { echo "ERR_STAGE2_NOT_READY"; exit 1; }
+          rclone copy "mega:${PROJECT_NAME}/stage1_images" work/stage1_images > /dev/null 2>&1 || true
+          rclone copy "mega:${PROJECT_NAME}/stage2_raw" work/stage2_raw > /dev/null 2>&1
 
       - name: Executer prepare.py & attach_media.py (mode discret)
         run: |
@@ -83,13 +85,11 @@ jobs:
 
       - name: Uploader vers Mega /stage3_ready/ (manifest.json en dernier)
         run: |
-          mega-mkdir -p "/${PROJECT_NAME}/stage3_ready" > /dev/null 2>&1 || true
-          mega-put -c public/media/* "/${PROJECT_NAME}/stage3_ready/" > /dev/null 2>&1 || { echo "ERR_UPLOAD_MEDIA"; exit 1; }
-          mega-put -c work/stage3_ready/manifest.json "/${PROJECT_NAME}/stage3_ready/manifest.json" > /dev/null 2>&1 || { echo "ERR_UPLOAD_MANIFEST"; exit 1; }
+          rclone copy public/media "mega:${PROJECT_NAME}/stage3_ready" > /dev/null 2>&1 || { echo "ERR_UPLOAD_MEDIA"; exit 1; }
+          rclone copyto work/stage3_ready/manifest.json "mega:${PROJECT_NAME}/stage3_ready/manifest.json" > /dev/null 2>&1 || { echo "ERR_UPLOAD_MANIFEST"; exit 1; }
           echo "Stage 3 complete."
 
       - name: Nettoyage logs temporaires
         if: always()
         run: |
-          rm -f /tmp/prep.log /tmp/attach.log /tmp/mega_auth.log
-          mega-logout > /dev/null 2>&1 || true
+          rm -f /tmp/prep.log /tmp/attach.log

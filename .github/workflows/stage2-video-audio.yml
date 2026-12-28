@@ -57,9 +57,6 @@ jobs:
       VIDEO_ENGINE: ${{ inputs.video_engine }}
       STEP_MODE: ${{ inputs.step_mode }}
       PRIVATE_REPO: elyweiss/Private-Ai
-      MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
-      MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
-      PRIVATE_REPO_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
 
     steps:
       - name: Checkout Public-AI
@@ -69,21 +66,26 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ env.PRIVATE_REPO }}
-          token: ${{ env.PRIVATE_REPO_TOKEN }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: private
 
       - name: Connexion Mega & dependances audio/video
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg sox
-          mega-login "$MEGA_EMAIL" "$MEGA_PASSWORD" > /tmp/mega_auth.log 2>&1 || { echo "ERR_MEGA_LOGIN"; rm -f /tmp/mega_auth.log; exit 1; }
-          rm -f /tmp/mega_auth.log
+
+      - name: Connexion MEGA
+        uses: ./.github/actions/mega
+        with:
+          email: ${{ secrets.MEGA_EMAIL }}
+          password: ${{ secrets.MEGA_PASSWORD }}
 
       - name: Telecharger inputs & stage1_images (avec cache SHA-256)
         run: |
           mkdir -p work/inputs work/stage1_images work/stage2_raw
-          mega-get "/${PROJECT_NAME}/inputs/" work/inputs/ > /dev/null 2>&1
-          mega-get "/${PROJECT_NAME}/stage1_images/" work/stage1_images/ > /dev/null 2>&1
-          mega-get "/${PROJECT_NAME}/stage2_raw/empreintes.json" work/stage2_raw/ > /dev/null 2>&1 || true
+          rclone copy "mega:${PROJECT_NAME}/inputs" work/inputs > /dev/null 2>&1
+          rclone copy "mega:${PROJECT_NAME}/stage1_images" work/stage1_images > /dev/null 2>&1
+          rclone copyto "mega:${PROJECT_NAME}/stage2_raw/empreintes.json" work/stage2_raw/empreintes.json > /dev/null 2>&1 || true
 
       - name: Stage 2a — Voice Cloning Qwen3-TTS (EN / FR / AR, 24 kHz mono)
         run: |
@@ -107,16 +109,14 @@ jobs:
 
       - name: Uploader vers Mega /stage2_raw/ puis poser READY.json
         run: |
-          mega-mkdir -p "/${PROJECT_NAME}/stage2_raw" > /dev/null 2>&1 || true
-          mega-put -c work/stage2_raw/* "/${PROJECT_NAME}/stage2_raw/" > /tmp/mega_put.log 2>&1 || { echo "ERR_MEGA_UPLOAD"; rm -f /tmp/mega_put.log; exit 1; }
+          rclone copy work/stage2_raw "mega:${PROJECT_NAME}/stage2_raw" > /tmp/mega_put.log 2>&1 || { echo "ERR_MEGA_UPLOAD"; rm -f /tmp/mega_put.log; exit 1; }
           rm -f /tmp/mega_put.log
           jq -n --arg p "$PROJECT_NAME" --arg e "$VIDEO_ENGINE" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)"             '{project: $p, stage: "stage2_raw", engine: $e, completed_at: $t}' > /tmp/READY.json
-          mega-put -c /tmp/READY.json "/${PROJECT_NAME}/stage2_raw/READY.json" > /dev/null 2>&1
+          rclone copyto /tmp/READY.json "mega:${PROJECT_NAME}/stage2_raw/READY.json" > /dev/null 2>&1
           rm -f /tmp/READY.json
           echo "Stage 2 complete."
 
       - name: Nettoyage logs temporaires
         if: always()
         run: |
-          rm -f /tmp/tts.log /tmp/video.log /tmp/mega_auth.log /tmp/mega_put.log /tmp/READY.json
-          mega-logout > /dev/null 2>&1 || true
+          rm -f /tmp/tts.log /tmp/video.log /tmp/mega_put.log /tmp/READY.json
