@@ -1,6 +1,7 @@
 """Contrôle les choix du lancement et les répartit entre les machines.
 
 « semaine » donne les 100 vidéos de la semaine, avec leur heure de publication, sauf celles déjà faites.
+« fetes » donne les dix vidéos du Nouvel An.
 « essai » fait une vidéo de test par décor. « collection » lit collection.json : plusieurs fleurs, chacune avec ses couleurs.
 Sinon, une seule fleur dans les couleurs demandées.
 """
@@ -39,6 +40,12 @@ NATURE = {
     "automne": ["braise", "or", "rouge", "rubis", "rose", "crepuscule", "violet"],
 }
 
+# Le Nouvel An : dix vidéos qui passent avant les autres dans la file de publication.
+FETES = [
+    ("feux-artifice", "or"), ("nouvel-an", "or"), ("lanternes", "braise"), ("feux-artifice", "galaxie"), ("nouvel-an", "rubis"),
+    ("lanternes", "or"), ("feux-artifice", "neon"), ("nouvel-an", "bleu"), ("lanternes", "crepuscule"), ("feux-artifice", "rubis"),
+]
+
 
 def semaine():
     """Les 100 vidéos, toujours les mêmes : chacune a son décor, sa couleur et sa disposition."""
@@ -73,6 +80,10 @@ if choix == "semaine":
         if creneau not in faites:
             lots.append({"fleur": fleur, "ambiance": ambiance, "variation": k + 1, "couleurs": [couleur],
                          "rangement": f"videos/fleurs-rares/a-publier/{creneau}_"})
+elif choix == "fetes":
+    faites = {n[:7] for n in Path(os.environ["FAITES"]).read_text(encoding="utf-8").split()}
+    lots = [{"fleur": d, "ambiance": "nature", "variation": k, "couleurs": [c], "rangement": f"videos/fleurs-rares/a-publier/priorite/2027-{k:02d}_"}
+            for k, (d, c) in enumerate(FETES, 1) if f"2027-{k:02d}" not in faites]
 elif choix == "essai":
     lots = [{"fleur": d, "ambiance": "nature", "variation": 1, "couleurs": c[:1]} for d, c in NATURE.items()]
     MACHINES, SCENES = 3, 6
@@ -93,7 +104,7 @@ for lot in lots:
         raise SystemExit(f"::error::couleurs possibles : {', '.join(palettes)} ou « toutes »")
     if not re.fullmatch(r"[a-z-]+", lot["fleur"]) or not re.fullmatch(r"[1-9]\d{0,4}", str(lot["variation"])):
         raise SystemExit("::error::fleur inconnue, ou variation qui n'est pas un nombre entre 1 et 99999")
-    if lot["fleur"] in NATURE:
+    if lot["fleur"] in {*NATURE, *(d for d, _ in FETES)}:
         lot["ambiance"] = "nature"
     if lot["ambiance"] not in ("champ", "solo", "nature"):
         raise SystemExit("::error::ambiance : champ ou solo")

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       fleur:
-        description: "Fleur ou décor ; « collection » : les dix vidéos de collection.json ; « essai » : un test court par décor ; « semaine » : les 100 vidéos à publier, sauf celles déjà faites"
+        description: "Fleur ou décor ; « collection » : les dix vidéos de collection.json ; « essai » : un test court par décor ; « semaine » : les 100 vidéos à publier, sauf celles déjà faites ; « fetes » : dix vidéos du Nouvel An, publiées en priorité"
         required: true
         default: collection
         type: choice
@@ -33,6 +33,10 @@ on:
           - automne
           - essai
           - semaine
+          - feux-artifice
+          - nouvel-an
+          - lanternes
+          - fetes
       couleurs:
         description: "Couleurs d'une fleur seule : galaxie, braise, glacier, aurore, crepuscule, emeraude, opale, rubis, neon, lune, rouge, violet, blanc, bleu, turquoise, rose, or, vert, noir (ou « toutes »)"
         required: true
@@ -100,10 +104,11 @@ jobs:
       # Créés d'avance : MEGA accepte les doublons si plusieurs machines les créent en même temps.
       - name: Créer les dossiers et lister les vidéos déjà faites
         run: |
-          rclone mkdir mega:videos/fleurs-rares/a-publier
+          rclone mkdir mega:videos/fleurs-rares/a-publier/priorite
           rclone mkdir mega:videos/fleurs-rares/publiees
           rclone mkdir "mega:videos/teste videos de la semaine"
           rclone lsf mega:videos/fleurs-rares/a-publier > faites.txt
+          rclone lsf mega:videos/fleurs-rares/a-publier/priorite >> faites.txt
           rclone lsf mega:videos/fleurs-rares/publiees >> faites.txt
           rclone about mega: || echo "::warning::espace MEGA inconnu"
       - name: Contrôler les choix

@@ -20,6 +20,11 @@
     "foret": "Firefly Forest",
     "automne": "Autumn Leaves"
   },
+  "fetes": {
+    "feux-artifice": "2027 Fireworks",
+    "nouvel-an": "2027 New Year",
+    "lanternes": "2027 Sky Lanterns"
+  },
   "couleurs": {
     "galaxie": "Galaxy",
     "braise": "Ember",
@@ -57,5 +62,12 @@
   "cinquième hashtag": {
     "fleurs": "#flowers",
     "nature": "#nature"
-  }
+  },
+  "textes fetes": [
+    "Happy New Year 2027 🎆 {nom}, 4K live wallpaper for your phone. Save it before midnight!",
+    "Goodbye 2026, hello 2027 ✨ {nom} video wallpaper for iPhone and Android.",
+    "Your lock screen is ready for 2027 🥂 {nom}, vertical 4K, perfect loop.",
+    "New year, new wallpaper 🎉 {nom} in 4K. Send it to someone you love!"
+  ],
+  "hashtags fetes": "#happynewyear #2027 #newyearwallpaper #livewallpaper #wallpaper"
 }

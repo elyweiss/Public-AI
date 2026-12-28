@@ -144,11 +144,11 @@ def feux(r, oeil):
     D = 170.0
     # Les bouquets se relaient : à tout moment, plusieurs sont ouverts.
     places = []
-    for i in range(12):
+    for i in range(14):
         cote = -1 if i % 2 else 1
-        places.append((cote * r.uniform(5, 32), D + r.uniform(-8, 25), (r.uniform(66, 92) if i % 3 else r.uniform(24, 34)), r.uniform(12, 20), (i * 0.381966 + r.uniform(0, 0.05)) % 1))
-    principal = Fusees(r, oeil, places[:8], 0)
-    second = Fusees(r, oeil, places[8:], 2, force=2.2)
+        places.append((cote * r.uniform(5, 32), D + r.uniform(-8, 25), (r.uniform(66, 92) if i % 3 else r.uniform(24, 34)), r.uniform(15, 25), (i * 0.381966 + r.uniform(0, 0.05)) % 1))
+    principal = Fusees(r, oeil, places[:9], 0)
+    second = Fusees(r, oeil, places[9:], 2, force=2.2)
     # L'année : chaque étincelle part du centre et rejoint sa place sur le contour.
     but = contour(ANNEE, 620) * 25 + [0, D - 12, 50]
     m, ph = len(but), r.uniform(0, TAU, len(but))
@@ -186,7 +186,7 @@ def annee(r, oeil):
     haut = 3.55
     p, f = chiffres("20\n27", epaisseur=0.10, biseau=0.025)
     e = 2.75
-    objet = Forme("annee", p * e, f, matiere("metal", 0, 0.30, reflet=0.75, rugosite=0.28, lueur=0.05), lisse=False).objet
+    objet = Forme("annee", p * e, f, matiere("metal", 0, 0.30, reflet=0.75, rugosite=0.24), lisse=False).objet
     bord = contour("20\n27", 190, gras=-0.012) * e + [0, -0.125 * e - 0.02, 0]
     ampoules = Points("ampoules", len(bord), matiere("ampoule", 2, 0, lueur=5.0), oeil, 12)
     rang = np.arange(len(bord))
@@ -205,10 +205,10 @@ def annee(r, oeil):
         papiers.append((Forme(f"confettis{canal}", np.zeros((m * 4, 3)), np.arange(m * 4).reshape(-1, 4), matiere(f"confetti{canal}", canal, 0.7, reflet=0.35, travers=0.25, lueur=0.10), lisse=False),
                         r.uniform(-1, 1, m) * (0.24 * d + 0.3), d, 0.46 * d + 3.2, r.uniform(0, 1, m), np.where(d < 8, 1, r.integers(1, 3, m)),
                         r.uniform(0, TAU, (m, 3)), r.integers(1, 4, (m, 2)) * r.choice([-1, 1], (m, 2)), r.uniform(0.022, 0.05, m), r.uniform(0.05, 0.3, m)))
-    lampe((-5, 3, 8), (0, D, haut), 3, 700)
-    lampe((5.5, 5, 2.5), (0, D, haut), 2, 330)
+    lampe((-5, 3, 8), (0, D, haut), 2.5, 420)
+    lampe((5.5, 5, 2.5), (0, D, haut), 2, 150)
     lampe((0, 14, 9), (0, D, haut), 4, 700)
-    lampe((0, 1, 3), (0, D, haut), 3, 90)
+    lampe((0, 1, 3), (0, D, haut), 3, 30)
 
     def image(t):
         lacet, z = 0.16 * math.sin(TAU * t), haut + 0.05 * math.sin(TAU * t + 1)
@@ -233,21 +233,21 @@ def lanternes(r, oeil):
     v, a = np.meshgrid(np.linspace(0, 1, n), np.arange(m) * TAU / m, indexing="ij")
     ra = 0.30 + 0.13 * np.sin(np.pi * v * 0.62) - 0.22 * marche(0.82, 1.0, v)
     papier = np.stack([ra * np.cos(a), ra * np.sin(a), v * 0.95 - 0.45], -1).reshape(-1, 3)
-    clair = (1.25 * np.exp(-2.6 * v) + 0.18) * (0.88 + 0.12 * np.cos(5 * a))
-    modele = Forme("lanterne", papier, quadrillage(n, m, True), matiere("papier", 0, 0.25, lueur=2.4, travers=0.3), clair.ravel())
+    clair = (1.35 * np.exp(-2.4 * v) + 0.12) * (0.88 + 0.12 * np.cos(5 * a))
+    modele = Forme("lanterne", papier, quadrillage(n, m, True), matiere("papier", 0, 0.2, lueur=0.62, travers=0.2), clair.ravel())
     modele.objet.location = (0, -500, 0)
     u, w = np.meshgrid(np.linspace(0, np.pi, 8), np.arange(12) * TAU / 12, indexing="ij")
     flamme = Forme("flamme", np.stack([0.07 * np.sin(u) * np.cos(w), 0.07 * np.sin(u) * np.sin(w), 0.13 * np.cos(u) - 0.38], -1).reshape(-1, 3),
-                   quadrillage(8, 12, True), matiere("flamme", 2, 0, lueur=7.0))
+                   quadrillage(8, 12, True), matiere("flamme", 2, 0, lueur=4.0))
     flamme.objet.location = (0, -500, 0)
     # Chaque lanterne prend en une boucle la place de la suivante dans sa file : la montée reste lente.
     files = []
     for i in range(46):
-        d = 6.5 + 95 * ((i + 0.5) / 46) ** 1.7
+        d = 6.0 + 95 * ((i + 0.5) / 46) ** 1.5
         k = int(r.integers(4, 7))
         x0 = (((i * 0.618034 + 0.31) % 1) * 2 - 1) * (0.23 * d + 0.6)
-        if d < 13:
-            x0 = math.copysign(max(abs(x0), 0.10 * d), x0)
+        if d < 20:  # le milieu reste libre pour l'année
+            x0 = math.copysign(max(abs(x0), 0.12 * d), x0)
         ph, amp, tour = r.uniform(0, TAU, 3), r.uniform(0.02, 0.07) * d, r.integers(1, 3)
         for j in range(k):
             copies = []
@@ -275,7 +275,7 @@ def lanternes(r, oeil):
             o = (x0 + amp * math.sin(2.6 * q + p[1]) + 0.03 * math.sin(TAU * tour * t + p[2]), d + 0.03 * d * math.sin(3 * q + p[0]), bas + course * q)
             penche = (0.07 * math.sin(TAU * t + p[0]), 0.07 * math.cos(TAU * t + p[1]), p[2])
             # Elle naît au ras de l'eau et disparaît au-dessus du cadre.
-            taille = (0.95 if d < 13 else 1.15) * float(marche(0, 0.07, q)) + 1e-4
+            taille = 0.5 * (d / 8) ** 0.55 * float(marche(0, 0.07, q)) + 1e-4
             for objet in (papier, feu):
                 objet.location, objet.rotation_euler, objet.scale = o, penche, (taille,) * 3
         points.placer(but, 0.13, 0.7 + 0.3 * np.sin(TAU * 2 * t + ph))
