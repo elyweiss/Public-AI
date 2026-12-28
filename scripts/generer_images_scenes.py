@@ -25,8 +25,12 @@ from generate_images import ErreurImage, detail_erreur
 
 MODELE = "@cf/black-forest-labs/flux-2-klein-4b"
 COTE_MAX = 511  # Cloudflare refuse les photos de 512 pixels et plus
-ROLES = ["Image 1 is the man: keep exactly his face, hair, glasses, skin and clothes. ",
-         "Image 2 is the bag: keep exactly its shape, colour, material and logo. "]
+ROLES = {
+    "avatar": "Image {n} is the man, full body: keep exactly his build, clothes and shoes. ",
+    "visage": "Image {n} is a close-up of the same man: keep exactly his face, haircut, skin tone, the thin shape of his "
+              "glasses, and the exact lettering of the logo on his t-shirt. ",
+    "produit": "Image {n} is the bag: keep exactly its shape, size, colour, material and logo. ",
+}
 
 
 def ouvrir(chemin):
@@ -114,15 +118,22 @@ def main():
             else:
                 if not compte or not jeton:
                     raise ErreurImage("secrets CF_ACCOUNT_ID et CF_API_TOKEN requis")
-                photos = []
-                for nom in s["references"]:
+                sources = []
+                for role, nom in s["references"].items():
                     p = ouvrir(trouver(entrees, nom))
+                    sources.append((role, p))
+                    if role == "avatar" and p.height > 1.3 * p.width:
+                        # Photo en pied : le visage serait trop petit une fois la photo reduite.
+                        sources.append(("visage", p.crop((0, 0, p.width, round(p.height * 0.45)))))
+                photos = []
+                for _, p in sources:
                     p.thumbnail((COTE_MAX, COTE_MAX), Image.LANCZOS)
                     tampon = io.BytesIO()
                     p.save(tampon, "PNG")
                     photos.append(tampon.getvalue())
-                roles = "".join(ROLES) if len(photos) == 2 else ""
+                roles = "".join(ROLES[role].format(n=n) for n, (role, _) in enumerate(sources, 1))
                 prompt = (f"{roles}Create one realistic photograph, the first moment of this scene: {s['visuel']} "
+                          "The place comes from the scene, never from the plain background of the reference images. "
                           "Correct human anatomy, two arms, two hands. One single full-frame photo, no collage, no caption.")
                 im, origine = generer(compte, jeton, prompt, photos, *taille, s["graine"]), "generee"
             ImageOps.fit(im, taille, Image.LANCZOS).save(sortie / Path(s["photo"]).name)

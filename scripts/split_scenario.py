@@ -100,7 +100,7 @@ def main():
     for ancien in scenes_dir.glob("*.json"):
         ancien.unlink()
 
-    references = [nom_ressource(meta[c]) for c in ("avatar", "produit") if meta.get(c)]
+    references = {c: nom_ressource(meta[c]) for c in ("avatar", "produit") if meta.get(c)}
     scene_ids = []
     brief_scenes = []
 
