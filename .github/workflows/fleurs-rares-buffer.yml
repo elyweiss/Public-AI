@@ -5,8 +5,8 @@ name: Publier fleurs rares sur TikTok
 
 on:
   schedule:
-    # Quatre passages par jour suffisent : chacun couvre les 14 heures suivantes.
-    - cron: "20 1,7,13,19 * * *"
+    # Chaque heure : une vidéo part vers Buffer peu après sa fabrication. Sans vidéo prête, rien n'est envoyé.
+    - cron: "20 * * * *"
   workflow_call:
   workflow_dispatch:
     inputs:

@@ -16,7 +16,7 @@ Les vidéos arrivent sur MEGA dans `videos/fleurs-rares/`.
 
 ## Publication sur TikTok
 
-La semaine du 29 décembre 2026 compte 100 vidéos 4K, une toutes les 1 h 40 min 48 s, du 29 décembre à 18 h GMT au 5 janvier à 18 h GMT. « Vidéos fleurs rares », lancé avec le choix `semaine`, les fabrique toutes dans une matrice, trois vidéos à la fois sur six machines chacune, et les range sur MEGA dans `videos/fleurs-rares/a-publier/`, avec leur heure de publication devant le nom. « Publier fleurs rares sur TikTok » les envoie à Buffer, puis les déplace dans `publiees/`. Buffer gratuit n'accepte que 10 publications programmées à la fois : l'envoi se fait donc en quatre passages par jour. Relancer `semaine` ne refait que les vidéos manquantes.
+La semaine du 29 décembre 2026 compte 100 vidéos 4K, une toutes les 1 h 40 min 48 s, du 28 décembre à 19 h GMT au 4 janvier (24 h 35 avant l'heure écrite dans le nom, voir `AVANCE` dans `envoyer.py`). « Vidéos fleurs rares », lancé avec le choix `semaine`, les fabrique toutes dans une matrice, trois vidéos à la fois sur six machines chacune, et les range sur MEGA dans `videos/fleurs-rares/a-publier/`, avec leur heure de publication devant le nom. « Publier fleurs rares sur TikTok » les envoie à Buffer, puis les déplace dans `publiees/`. Buffer gratuit n'accepte que 10 publications programmées à la fois : l'envoi passe donc chaque heure et ne prend que les 14 heures suivantes. Relancer `semaine` ne refait que les vidéos manquantes.
 
 Le programme est écrit dans `regie.py` : première publication, nombre de vidéos, couleurs de chaque décor. Deux vidéos de suite n'ont jamais le même style.
 
