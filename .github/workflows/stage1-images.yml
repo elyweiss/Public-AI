@@ -1,0 +1,105 @@
+name: Stage 1 - Image Generation (Flux.1)
+
+on:
+  workflow_call:
+    inputs:
+      project_name:
+        required: true
+        type: string
+      scene_id:
+        required: true
+        type: string
+      aspect_ratio:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Nom du dossier projet sur Mega Cloud"
+        required: true
+        type: string
+      scene_id:
+        description: "ID de scene (ou 'all')"
+        required: true
+        default: "all"
+        type: string
+      aspect_ratio:
+        description: "Format cible"
+        required: true
+        default: "9:16"
+        type: choice
+        options:
+          - "9:16"
+          - "16:9"
+          - "both"
+
+permissions:
+  contents: read
+
+jobs:
+  generate-images:
+    runs-on: ubuntu-latest # Remplacer par runner GPU self-hosted
+    timeout-minutes: 45
+    env:
+      PROJECT_NAME: ${{ inputs.project_name }}
+      SCENE_ID: ${{ inputs.scene_id }}
+      ASPECT_RATIO: ${{ inputs.aspect_ratio }}
+      PRIVATE_REPO: elyweiss/Private-Ai
+      MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+      MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      COMFYUI_URL: ${{ secrets.COMFYUI_URL }}
+
+    steps:
+      - name: Checkout Public-AI
+        uses: actions/checkout@v4
+
+      - name: Checkout Private-Ai (definitions uniquement)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          token: ${{ env.PRIVATE_REPO_TOKEN }}
+          path: private
+
+      - name: Verifier l'authentification Mega & dependances
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq jq imagemagick
+          mega-login "$MEGA_EMAIL" "$MEGA_PASSWORD" > /tmp/mega_auth.log 2>&1 || { echo "ERR_MEGA_LOGIN"; rm -f /tmp/mega_auth.log; exit 1; }
+          rm -f /tmp/mega_auth.log
+
+      - name: Tirer les references depuis Mega /inputs/
+        run: |
+          mkdir -p work/inputs work/stage1_images
+          mega-get "/${PROJECT_NAME}/inputs/" work/inputs/ > /tmp/mega_get.log 2>&1 || { echo "ERR_MEGA_INPUTS"; rm -f /tmp/mega_get.log; exit 1; }
+          rm -f /tmp/mega_get.log
+          echo "Inputs count: $(find work/inputs -type f | wc -l)"
+
+      - name: Executer ComfyUI Flux.1 (mode discret)
+        run: |
+          bash scripts/generer-images.sh             --private-dir private             --inputs-dir work/inputs             --out-dir work/stage1_images             --scene-id "$SCENE_ID"             --ratio "$ASPECT_RATIO" > /tmp/stage1.log 2>&1 || {
+              grep -v -i 'prompt\|texte' /tmp/stage1.log | tail -n 30
+              rm -f /tmp/stage1.log
+              exit 1
+            }
+          rm -f /tmp/stage1.log
+          echo "Stage 1 outputs: $(find work/stage1_images -maxdepth 1 -type f | wc -l)"
+
+      - name: Valider resolution, ratio et integrite des images
+        run: |
+          python3 scripts/validate_images.py work/stage1_images "$ASPECT_RATIO"
+
+      - name: Uploader vers Mega /stage1_images/ puis poser READY.json
+        run: |
+          mega-mkdir -p "/${PROJECT_NAME}/stage1_images" > /dev/null 2>&1 || true
+          mega-put -c work/stage1_images/* "/${PROJECT_NAME}/stage1_images/" > /tmp/mega_put.log 2>&1 || { echo "ERR_MEGA_UPLOAD"; rm -f /tmp/mega_put.log; exit 1; }
+          rm -f /tmp/mega_put.log
+          jq -n --arg p "$PROJECT_NAME" --arg r "$ASPECT_RATIO" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)"             '{project: $p, stage: "stage1_images", aspect_ratio: $r, completed_at: $t}' > /tmp/READY.json
+          mega-put -c /tmp/READY.json "/${PROJECT_NAME}/stage1_images/READY.json" > /dev/null 2>&1
+          rm -f /tmp/READY.json
+          echo "Stage 1 complete."
+
+      - name: Nettoyage logs temporaires
+        if: always()
+        run: |
+          rm -f /tmp/stage1.log /tmp/mega_auth.log /tmp/mega_get.log /tmp/mega_put.log /tmp/READY.json
+          mega-logout > /dev/null 2>&1 || true

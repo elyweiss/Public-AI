@@ -1,0 +1,97 @@
+name: Stage 0 - Plan & Split Scenario (Open Source)
+
+on:
+  workflow_call:
+    inputs:
+      project_name:
+        required: true
+        type: string
+      scenario_path:
+        required: true
+        type: string
+      langue:
+        required: true
+        type: string
+      aspect_ratio:
+        required: true
+        type: string
+    outputs:
+      scenes_json:
+        description: "Liste JSON des scenes generees"
+        value: ${{ jobs.split-scenario.outputs.scenes_json }}
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Nom du projet"
+        required: true
+        default: "sacoche-magnetique-gym"
+        type: string
+      scenario_path:
+        description: "Chemin du scenario dans Private-Ai"
+        required: true
+        default: "projets/sacoche-magnetique-gym/scenario.md"
+        type: string
+      langue:
+        description: "Langue cible (fr, en, ar)"
+        required: true
+        default: "fr"
+        type: choice
+        options: ["fr", "en", "ar"]
+      aspect_ratio:
+        description: "Format cible"
+        required: true
+        default: "9:16"
+        type: choice
+        options: ["9:16", "16:9"]
+
+permissions:
+  contents: read
+
+jobs:
+  split-scenario:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      scenes_json: ${{ steps.split.outputs.scenes_json }}
+    env:
+      PROJECT_NAME: ${{ inputs.project_name }}
+      SCENARIO_PATH: ${{ inputs.scenario_path }}
+      LANGUE: ${{ inputs.langue }}
+      ASPECT_RATIO: ${{ inputs.aspect_ratio }}
+      PRIVATE_REPO: elyweiss/Private-Ai
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+
+    steps:
+      - name: Checkout Public-AI
+        uses: actions/checkout@v4
+
+      - name: Checkout Private-Ai
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          token: ${{ env.PRIVATE_REPO_TOKEN }}
+          path: private
+
+      - name: Installer dependances legeres open source
+        run: |
+          python3 -m pip install --quiet langdetect jsonschema
+
+      - name: Decouper le scenario et generer les JSON (mode discret)
+        id: split
+        run: |
+          SCENES=$(python3 scripts/split_scenario.py             --scenario "private/${SCENARIO_PATH}"             --private-dir private             --project "$PROJECT_NAME"             --langue "$LANGUE"             --ratio "$ASPECT_RATIO")
+          echo "scenes_json=${SCENES}" >> "$GITHUB_OUTPUT"
+          echo "Stage 0 OK | Scenes count: $(echo "$SCENES" | jq length)"
+
+      - name: Committer les JSON dans Private-Ai
+        run: |
+          cd private
+          git config user.name "ai-pipeline-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add scenes/ briefs/
+          if git diff --cached --quiet; then
+            echo "No JSON changes to commit."
+          else
+            git commit -m "chore(${PROJECT_NAME}): generate scene & brief JSONs"
+            git push
+          fi

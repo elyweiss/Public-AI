@@ -1,0 +1,95 @@
+name: Stage 3 - Pre-Assembly Validation & Sync
+
+on:
+  workflow_call:
+    inputs:
+      project_name:
+        required: true
+        type: string
+      serie:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Nom du dossier projet sur Mega Cloud"
+        required: true
+        type: string
+      serie:
+        description: "Nom du brief dans private/briefs/<serie>.json"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-and-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJECT_NAME: ${{ inputs.project_name }}
+      SERIE: ${{ inputs.serie }}
+      PRIVATE_REPO: elyweiss/Private-Ai
+      MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+      MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+
+    steps:
+      - name: Checkout Public-AI
+        uses: actions/checkout@v4
+
+      - name: Checkout Private-Ai
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          token: ${{ env.PRIVATE_REPO_TOKEN }}
+          path: private
+
+      - name: Installer dependances & connexion Mega
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg
+          mega-login "$MEGA_EMAIL" "$MEGA_PASSWORD" > /tmp/mega_auth.log 2>&1 || { echo "ERR_MEGA_LOGIN"; rm -f /tmp/mega_auth.log; exit 1; }
+          rm -f /tmp/mega_auth.log
+
+      - name: Verifier READY.json du Stage 2 avant de continuer
+        run: |
+          mkdir -p work/stage1_images work/stage2_raw work/stage3_ready public/media
+          mega-get "/${PROJECT_NAME}/stage2_raw/READY.json" work/stage2_raw/ > /dev/null 2>&1 || { echo "ERR_STAGE2_NOT_READY"; exit 1; }
+          mega-get "/${PROJECT_NAME}/stage1_images/" work/stage1_images/ > /dev/null 2>&1 || true
+          mega-get "/${PROJECT_NAME}/stage2_raw/" work/stage2_raw/ > /dev/null 2>&1
+
+      - name: Executer prepare.py & attach_media.py (mode discret)
+        run: |
+          python3 scripts/prepare.py             --brief "private/briefs/${SERIE}.json"             --out-dir work/stage3_ready > /tmp/prep.log 2>&1 || {
+              grep -v -i 'prompt\|texte\|transcript' /tmp/prep.log | tail -n 30
+              rm -f /tmp/prep.log
+              exit 1
+            }
+          rm -f /tmp/prep.log
+
+          python3 scripts/attach_media.py             --images-dir work/stage1_images             --raw-dir work/stage2_raw             --out-dir work/stage3_ready             --public-media public/media > /tmp/attach.log 2>&1 || {
+              grep -v -i 'prompt\|texte\|transcript' /tmp/attach.log | tail -n 30
+              rm -f /tmp/attach.log
+              exit 1
+            }
+          rm -f /tmp/attach.log
+
+      - name: Valider le manifest.json
+        run: |
+          test -s work/stage3_ready/manifest.json || { echo "ERR_MISSING_MANIFEST"; exit 1; }
+          jq empty work/stage3_ready/manifest.json || { echo "ERR_INVALID_MANIFEST_JSON"; exit 1; }
+          echo "Manifest validated. Scenes count: $(jq '.scenes | length' work/stage3_ready/manifest.json)"
+
+      - name: Uploader vers Mega /stage3_ready/ (manifest.json en dernier)
+        run: |
+          mega-mkdir -p "/${PROJECT_NAME}/stage3_ready" > /dev/null 2>&1 || true
+          mega-put -c public/media/* "/${PROJECT_NAME}/stage3_ready/" > /dev/null 2>&1 || { echo "ERR_UPLOAD_MEDIA"; exit 1; }
+          mega-put -c work/stage3_ready/manifest.json "/${PROJECT_NAME}/stage3_ready/manifest.json" > /dev/null 2>&1 || { echo "ERR_UPLOAD_MANIFEST"; exit 1; }
+          echo "Stage 3 complete."
+
+      - name: Nettoyage logs temporaires
+        if: always()
+        run: |
+          rm -f /tmp/prep.log /tmp/attach.log /tmp/mega_auth.log
+          mega-logout > /dev/null 2>&1 || true

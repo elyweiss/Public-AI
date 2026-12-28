@@ -1,0 +1,122 @@
+name: Stage 2 - Video & Voice Cloning (Qwen3-TTS / LTX-2.5 / Wan 2.2)
+
+on:
+  workflow_call:
+    inputs:
+      project_name:
+        required: true
+        type: string
+      scene_id:
+        required: true
+        type: string
+      video_engine:
+        required: true
+        type: string
+      step_mode:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Nom du dossier projet sur Mega Cloud"
+        required: true
+        type: string
+      scene_id:
+        description: "ID de scene (ou 'all')"
+        required: true
+        default: "all"
+        type: string
+      video_engine:
+        description: "Moteur image-to-video"
+        required: true
+        default: "ltx-2.5"
+        type: choice
+        options:
+          - "ltx-2.5"
+          - "wan-2.2"
+      step_mode:
+        description: "Mode d'execution video"
+        required: true
+        default: "full"
+        type: choice
+        options:
+          - "full"
+          - "animer"
+          - "decoder"
+
+permissions:
+  contents: read
+
+jobs:
+  generate-audio-video:
+    runs-on: ubuntu-latest # Remplacer par runner GPU self-hosted
+    timeout-minutes: 90
+    env:
+      PROJECT_NAME: ${{ inputs.project_name }}
+      SCENE_ID: ${{ inputs.scene_id }}
+      VIDEO_ENGINE: ${{ inputs.video_engine }}
+      STEP_MODE: ${{ inputs.step_mode }}
+      PRIVATE_REPO: elyweiss/Private-Ai
+      MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+      MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+
+    steps:
+      - name: Checkout Public-AI
+        uses: actions/checkout@v4
+
+      - name: Checkout Private-Ai
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          token: ${{ env.PRIVATE_REPO_TOKEN }}
+          path: private
+
+      - name: Connexion Mega & dependances audio/video
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg sox
+          mega-login "$MEGA_EMAIL" "$MEGA_PASSWORD" > /tmp/mega_auth.log 2>&1 || { echo "ERR_MEGA_LOGIN"; rm -f /tmp/mega_auth.log; exit 1; }
+          rm -f /tmp/mega_auth.log
+
+      - name: Telecharger inputs & stage1_images (avec cache SHA-256)
+        run: |
+          mkdir -p work/inputs work/stage1_images work/stage2_raw
+          mega-get "/${PROJECT_NAME}/inputs/" work/inputs/ > /dev/null 2>&1
+          mega-get "/${PROJECT_NAME}/stage1_images/" work/stage1_images/ > /dev/null 2>&1
+          mega-get "/${PROJECT_NAME}/stage2_raw/empreintes.json" work/stage2_raw/ > /dev/null 2>&1 || true
+
+      - name: Stage 2a — Voice Cloning Qwen3-TTS (EN / FR / AR, 24 kHz mono)
+        run: |
+          python3 scripts/voix.py             --private-dir private             --inputs-dir work/inputs             --out-dir work/stage2_raw             --scene-id "$SCENE_ID" > /tmp/tts.log 2>&1 || {
+              grep -v -i 'prompt\|texte\|transcript' /tmp/tts.log | tail -n 30
+              rm -f /tmp/tts.log
+              exit 1
+            }
+          rm -f /tmp/tts.log
+          echo "Audio stems generated: $(find work/stage2_raw -name '*.wav' ! -name 'complet.wav' | wc -l)"
+
+      - name: Stage 2b — Generation video (${{ inputs.video_engine }} / ${{ inputs.step_mode }})
+        run: |
+          bash scripts/fabriquer-etapes.sh             --private-dir private             --images-dir work/stage1_images             --out-dir work/stage2_raw             --scene-id "$SCENE_ID"             --engine "$VIDEO_ENGINE"             --mode "$STEP_MODE" > /tmp/video.log 2>&1 || {
+              grep -v -i 'prompt\|texte' /tmp/video.log | tail -n 30
+              rm -f /tmp/video.log
+              exit 1
+            }
+          rm -f /tmp/video.log
+          echo "Raw clips count: $(find work/stage2_raw -name '*.mp4' | wc -l)"
+
+      - name: Uploader vers Mega /stage2_raw/ puis poser READY.json
+        run: |
+          mega-mkdir -p "/${PROJECT_NAME}/stage2_raw" > /dev/null 2>&1 || true
+          mega-put -c work/stage2_raw/* "/${PROJECT_NAME}/stage2_raw/" > /tmp/mega_put.log 2>&1 || { echo "ERR_MEGA_UPLOAD"; rm -f /tmp/mega_put.log; exit 1; }
+          rm -f /tmp/mega_put.log
+          jq -n --arg p "$PROJECT_NAME" --arg e "$VIDEO_ENGINE" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)"             '{project: $p, stage: "stage2_raw", engine: $e, completed_at: $t}' > /tmp/READY.json
+          mega-put -c /tmp/READY.json "/${PROJECT_NAME}/stage2_raw/READY.json" > /dev/null 2>&1
+          rm -f /tmp/READY.json
+          echo "Stage 2 complete."
+
+      - name: Nettoyage logs temporaires
+        if: always()
+        run: |
+          rm -f /tmp/tts.log /tmp/video.log /tmp/mega_auth.log /tmp/mega_put.log /tmp/READY.json
+          mega-logout > /dev/null 2>&1 || true

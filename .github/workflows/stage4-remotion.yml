@@ -1,0 +1,101 @@
+name: Stage 4 - Remotion Final HD Render
+
+on:
+  workflow_call:
+    inputs:
+      project_name:
+        required: true
+        type: string
+      composition_id:
+        required: true
+        type: string
+      output_filename:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Nom du dossier projet sur Mega Cloud"
+        required: true
+        type: string
+      composition_id:
+        description: "ID de la composition Remotion"
+        required: true
+        default: "MainVideo"
+        type: string
+      output_filename:
+        description: "Nom du fichier final (ex: final.mp4)"
+        required: true
+        default: "final.mp4"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render-hd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PROJECT_NAME: ${{ inputs.project_name }}
+      COMPOSITION_ID: ${{ inputs.composition_id }}
+      OUTPUT_FILE: ${{ inputs.output_filename }}
+      MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+      MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+
+    steps:
+      - name: Checkout Public-AI
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js & cache npm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: remotion/package-lock.json
+
+      - name: Installer dependances systeme & Remotion
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg
+          cd remotion && npm ci --silent
+
+      - name: Connexion Mega & telechargement /stage3_ready/
+        run: |
+          mega-login "$MEGA_EMAIL" "$MEGA_PASSWORD" > /tmp/mega_auth.log 2>&1 || { echo "ERR_MEGA_LOGIN"; rm -f /tmp/mega_auth.log; exit 1; }
+          rm -f /tmp/mega_auth.log
+          mkdir -p remotion/public/media work/stage4_output
+          mega-get "/${PROJECT_NAME}/stage3_ready/manifest.json" remotion/public/manifest.json > /dev/null 2>&1 || { echo "ERR_STAGE3_NOT_READY"; exit 1; }
+          mega-get "/${PROJECT_NAME}/stage3_ready/" remotion/public/media/ > /dev/null 2>&1
+
+      - name: Rendu video HD avec Remotion
+        run: |
+          cd remotion
+          npx remotion render src/index.ts "$COMPOSITION_ID" "../work/stage4_output/${OUTPUT_FILE}"             --props="public/manifest.json"             --codec=h264 > /tmp/remotion.log 2>&1 || {
+              tail -n 30 /tmp/remotion.log
+              rm -f /tmp/remotion.log
+              exit 1
+            }
+          rm -f /tmp/remotion.log
+
+      - name: Controle qualite & metadonnees minimales
+        run: |
+          FILE="work/stage4_output/${OUTPUT_FILE}"
+          test -s "$FILE" || { echo "ERR_EMPTY_RENDER"; exit 1; }
+          DURATION=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$FILE")
+          RESOLUTION=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$FILE")
+          SIZE=$(du -h "$FILE" | cut -f1)
+          echo "Render OK | Duration: ${DURATION}s | Resolution: ${RESOLUTION} | Size: ${SIZE}"
+          jq -n --arg f "$OUTPUT_FILE" --arg d "$DURATION" --arg r "$RESOLUTION" --arg s "$SIZE"             '{file: $f, duration_s: $d, resolution: $r, size: $s}' > work/stage4_output/render_summary.json
+
+      - name: Uploader vers Mega /stage4_output/
+        run: |
+          mega-mkdir -p "/${PROJECT_NAME}/stage4_output" > /dev/null 2>&1 || true
+          mega-put -c "work/stage4_output/${OUTPUT_FILE}" "/${PROJECT_NAME}/stage4_output/${OUTPUT_FILE}" > /dev/null 2>&1 || { echo "ERR_UPLOAD_FINAL"; exit 1; }
+          mega-put -c "work/stage4_output/render_summary.json" "/${PROJECT_NAME}/stage4_output/render_summary.json" > /dev/null 2>&1
+          echo "Stage 4 complete."
+
+      - name: Nettoyage logs temporaires
+        if: always()
+        run: |
+          rm -f /tmp/remotion.log /tmp/mega_auth.log
+          mega-logout > /dev/null 2>&1 || true

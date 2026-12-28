@@ -1,0 +1,98 @@
+name: Supervisor - AI Video Pipeline Orchestrator
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Nom du projet (minuscules, chiffres, tirets)"
+        required: true
+        default: "sacoche-magnetique-gym"
+        type: string
+      scenario_path:
+        description: "Chemin du scenario dans Private-Ai"
+        required: true
+        default: "projets/sacoche-magnetique-gym/scenario.md"
+        type: string
+      langue:
+        description: "Langue cible de la voix off (fr, en, ar)"
+        required: true
+        default: "fr"
+        type: choice
+        options: ["fr", "en", "ar"]
+      aspect_ratio:
+        description: "Format cible"
+        required: true
+        default: "9:16"
+        type: choice
+        options: ["9:16", "16:9", "both"]
+      video_engine:
+        description: "Moteur image-to-video"
+        required: true
+        default: "ltx-2.5"
+        type: choice
+        options: ["ltx-2.5", "wan-2.2"]
+      start_from_stage:
+        description: "Etape de depart (reprise ciblee)"
+        required: true
+        default: "plan"
+        type: choice
+        options: ["plan", "images", "voix", "videos", "montage"]
+      scene_id:
+        description: "ID de scene specifique (ou 'all')"
+        required: false
+        default: "all"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: inputs.start_from_stage == 'plan'
+    uses: ./.github/workflows/stage0-plan.yml
+    with:
+      project_name: ${{ inputs.project_name }}
+      scenario_path: ${{ inputs.scenario_path }}
+      langue: ${{ inputs.langue }}
+      aspect_ratio: ${{ inputs.aspect_ratio }}
+    secrets: inherit
+
+  images:
+    needs: [plan]
+    if: ${{ always() && (inputs.start_from_stage == 'images' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
+    uses: ./.github/workflows/stage1-images.yml
+    with:
+      project_name: ${{ inputs.project_name }}
+      scene_id: ${{ inputs.scene_id }}
+      aspect_ratio: ${{ inputs.aspect_ratio }}
+    secrets: inherit
+
+  voix:
+    needs: [plan]
+    if: ${{ always() && (inputs.start_from_stage == 'voix' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
+    uses: ./.github/workflows/stage2-video-audio.yml
+    with:
+      project_name: ${{ inputs.project_name }}
+      scene_id: ${{ inputs.scene_id }}
+      video_engine: ${{ inputs.video_engine }}
+      step_mode: "full"
+    secrets: inherit
+
+  montage:
+    needs: [images, voix]
+    if: ${{ always() && (inputs.start_from_stage == 'montage' || (needs.images.result == 'success' && needs.voix.result == 'success')) }}
+    uses: ./.github/workflows/stage3-prepare.yml
+    with:
+      project_name: ${{ inputs.project_name }}
+      serie: ${{ inputs.project_name }}
+    secrets: inherit
+
+  render:
+    needs: [montage]
+    if: ${{ always() && needs.montage.result == 'success' }}
+    uses: ./.github/workflows/stage4-remotion.yml
+    with:
+      project_name: ${{ inputs.project_name }}
+      composition_id: "MainVideo"
+      output_filename: "final.mp4"
+    secrets: inherit
