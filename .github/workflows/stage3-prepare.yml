@@ -33,7 +33,7 @@ jobs:
       PRIVATE_REPO: elyweiss/Private-Ai
       MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
       MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
-      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
 
     steps:
       - name: Checkout Public-AI
