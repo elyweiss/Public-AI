@@ -9,28 +9,22 @@ on:
         default: "sacoche-magnetique-gym"
         type: string
       scenario_path:
-        description: "Chemin du scenario dans Private-Ai"
-        required: true
-        default: "projets/sacoche-magnetique-gym/scenario.md"
+        description: "Chemin du scenario (vide = projets/<projet>/scenario.md)"
+        required: false
+        default: ""
         type: string
       langue:
-        description: "Langue cible de la voix off (fr, en, ar)"
+        description: "Langue cible de la voix off (fr, en)"
         required: true
         default: "fr"
         type: choice
-        options: ["fr", "en", "ar"]
+        options: ["fr", "en"]
       aspect_ratio:
         description: "Format cible"
         required: true
         default: "9:16"
         type: choice
-        options: ["9:16", "16:9", "both"]
-      video_engine:
-        description: "Moteur image-to-video"
-        required: true
-        default: "ltx-2.5"
-        type: choice
-        options: ["ltx-2.5", "wan-2.2"]
+        options: ["9:16", "16:9"]
       start_from_stage:
         description: "Etape de depart (reprise ciblee)"
         required: true
@@ -59,7 +53,7 @@ jobs:
 
   images:
     needs: [plan]
-    if: ${{ always() && (inputs.start_from_stage == 'images' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
+    if: ${{ !cancelled() && (inputs.start_from_stage == 'images' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
     uses: ./.github/workflows/stage1-images.yml
     with:
       project_name: ${{ inputs.project_name }}
@@ -67,29 +61,27 @@ jobs:
       aspect_ratio: ${{ inputs.aspect_ratio }}
     secrets: inherit
 
+  # Le stage 2 fait la voix puis les videos, a partir des images du stage 1.
   voix:
-    needs: [plan]
-    if: ${{ always() && (inputs.start_from_stage == 'voix' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
+    needs: [images]
+    if: ${{ !cancelled() && (inputs.start_from_stage == 'voix' || inputs.start_from_stage == 'videos' || needs.images.result == 'success') }}
     uses: ./.github/workflows/stage2-video-audio.yml
     with:
       project_name: ${{ inputs.project_name }}
       scene_id: ${{ inputs.scene_id }}
-      video_engine: ${{ inputs.video_engine }}
-      step_mode: "full"
     secrets: inherit
 
   montage:
-    needs: [images, voix]
-    if: ${{ always() && (inputs.start_from_stage == 'montage' || (needs.images.result == 'success' && needs.voix.result == 'success')) }}
+    needs: [voix]
+    if: ${{ !cancelled() && (inputs.start_from_stage == 'montage' || needs.voix.result == 'success') }}
     uses: ./.github/workflows/stage3-prepare.yml
     with:
       project_name: ${{ inputs.project_name }}
-      serie: ${{ inputs.project_name }}
     secrets: inherit
 
   render:
     needs: [montage]
-    if: ${{ always() && needs.montage.result == 'success' }}
+    if: ${{ !cancelled() && needs.montage.result == 'success' }}
     uses: ./.github/workflows/stage4-remotion.yml
     with:
       project_name: ${{ inputs.project_name }}

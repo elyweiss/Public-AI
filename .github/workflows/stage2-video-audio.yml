@@ -1,4 +1,7 @@
-name: Stage 2 - Video & Voice Cloning (Qwen3-TTS / LTX-2.5 / Wan 2.2)
+name: Stage 2 - Video & Voice Cloning (Qwen3-TTS / Wan 2.2)
+
+# Une machine par scene, toutes en meme temps : 2 a 4 h de calcul par scene, sans carte graphique.
+# Le resultat brut de chaque scene est garde sur MEGA : relancer ne refait que ce qui a change.
 
 on:
   workflow_call:
@@ -9,12 +12,6 @@ on:
       scene_id:
         required: true
         type: string
-      video_engine:
-        required: true
-        type: string
-      step_mode:
-        required: true
-        type: string
   workflow_dispatch:
     inputs:
       project_name:
@@ -22,101 +19,202 @@ on:
         required: true
         type: string
       scene_id:
-        description: "ID de scene (ou 'all')"
+        description: "all, ou scenes separees par des espaces (ex: 001 003)"
         required: true
         default: "all"
         type: string
-      video_engine:
-        description: "Moteur image-to-video"
-        required: true
-        default: "ltx-2.5"
-        type: choice
-        options:
-          - "ltx-2.5"
-          - "wan-2.2"
-      step_mode:
-        description: "Mode d'execution video"
-        required: true
-        default: "full"
-        type: choice
-        options:
-          - "full"
-          - "animer"
-          - "decoder"
 
 permissions:
   contents: read
 
+env:
+  PROJECT_NAME: ${{ inputs.project_name }}
+  PRIVATE_REPO: elyweiss/Private-Ai
+  MOTEUR: 0a45f1ec4c4dde81ac8fe1b231bed42756498649
+
 jobs:
-  generate-audio-video:
-    runs-on: ubuntu-latest # Remplacer par runner GPU self-hosted
-    timeout-minutes: 90
-    env:
-      PROJECT_NAME: ${{ inputs.project_name }}
-      SCENE_ID: ${{ inputs.scene_id }}
-      VIDEO_ENGINE: ${{ inputs.video_engine }}
-      STEP_MODE: ${{ inputs.step_mode }}
-      PRIVATE_REPO: elyweiss/Private-Ai
-      MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
-      MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
-      PRIVATE_REPO_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
-
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      scenes: ${{ steps.liste.outputs.scenes }}
     steps:
-      - name: Checkout Public-AI
-        uses: actions/checkout@v4
-
-      - name: Checkout Private-Ai
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           repository: ${{ env.PRIVATE_REPO }}
-          token: ${{ env.PRIVATE_REPO_TOKEN }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: scenes
+      - id: liste
+        env:
+          SCENE_ID: ${{ inputs.scene_id }}
+        run: |
+          [[ "$PROJECT_NAME" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::nom de projet invalide"; exit 1; }
+          scenes=$(find "scenes/$PROJECT_NAME" -name '*.json' -printf '%f\n' | sort | sed 's/\.json$//' | jq -Rnc --arg v "$SCENE_ID" \
+            '($v | split(" ")) as $v | [inputs | select($v == ["all"] or ([., .[:3], .[4:]] - $v | length) < 3)]')
+          [ "$scenes" != "[]" ] || { echo "::error::aucune scene : lancer d'abord le stage 0"; exit 1; }
+          echo "scenes=$scenes" >> "$GITHUB_OUTPUT"
+
+  moteur:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - id: cache
+        uses: actions/cache@v5
+        with:
+          path: moteur
+          key: sd-cli-avx2-${{ env.MOTEUR }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git init -q sdc && cd sdc
+          git remote add origin https://github.com/leejet/stable-diffusion.cpp
+          GIT_LFS_SKIP_SMUDGE=1 git fetch -q --depth 1 origin "$MOTEUR" && git checkout -q FETCH_HEAD
+          git submodule update -q --init --depth 1 ggml
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSD_WEBP=OFF -DSD_WEBM=OFF \
+            -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON >/dev/null
+          cmake --build build -j"$(nproc)" --target sd-cli | tail -1
+          mkdir -p ../moteur && cp build/bin/sd-cli ../moteur/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: moteur-stage2
+          path: moteur
+          retention-days: 1
+          if-no-files-found: error
+
+  voix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: private
-
-      - name: Connexion Mega & dependances audio/video
+          persist-credentials: false
+          sparse-checkout: briefs
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Connexion MEGA
+        uses: ./.github/actions/mega
+        with:
+          email: ${{ secrets.MEGA_EMAIL }}
+          password: ${{ secrets.MEGA_PASSWORD }}
+      - name: Recuperer l'audio, sa transcription et les pistes deja faites
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg sox
-          mega-login "$MEGA_EMAIL" "$MEGA_PASSWORD" > /tmp/mega_auth.log 2>&1 || { echo "ERR_MEGA_LOGIN"; rm -f /tmp/mega_auth.log; exit 1; }
-          rm -f /tmp/mega_auth.log
-
-      - name: Telecharger inputs & stage1_images (avec cache SHA-256)
+          mkdir -p voix entrees
+          rclone copy "mega:$PROJECT_NAME/inputs" entrees --ignore-case \
+            --include "*.{wav,mp3,m4a,aac,ogg,opus,flac,txt}"
+          rclone copy "mega:$PROJECT_NAME/stage2_raw/voix" voix >/dev/null 2>&1 || true
+      - name: Choisir la voix et installer Qwen3-TTS
         run: |
-          mkdir -p work/inputs work/stage1_images work/stage2_raw
-          mega-get "/${PROJECT_NAME}/inputs/" work/inputs/ > /dev/null 2>&1
-          mega-get "/${PROJECT_NAME}/stage1_images/" work/stage1_images/ > /dev/null 2>&1
-          mega-get "/${PROJECT_NAME}/stage2_raw/empreintes.json" work/stage2_raw/ > /dev/null 2>&1 || true
-
-      - name: Stage 2a — Voice Cloning Qwen3-TTS (EN / FR / AR, 24 kHz mono)
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg sox libsox-fmt-all >/dev/null
+          python scripts/choisir_voix.py --brief "private/briefs/$PROJECT_NAME.json" --inputs entrees \
+            --script script.json --reference extrait.wav
+          pip install --quiet torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet qwen-tts soundfile numpy
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.HF_HOME }}
+          key: qwen3-tts-avatar-${{ runner.os }}
+      - name: Dire le texte (Qwen3-TTS)
         run: |
-          python3 scripts/voix.py             --private-dir private             --inputs-dir work/inputs             --out-dir work/stage2_raw             --scene-id "$SCENE_ID" > /tmp/tts.log 2>&1 || {
-              grep -v -i 'prompt\|texte\|transcript' /tmp/tts.log | tail -n 30
-              rm -f /tmp/tts.log
-              exit 1
-            }
-          rm -f /tmp/tts.log
-          echo "Audio stems generated: $(find work/stage2_raw -name '*.wav' ! -name 'complet.wav' | wc -l)"
+          python scripts/generate_audio_qwen.py --script script.json \
+            --reference extrait.wav --sortie voix --duree-min 0
+      - name: Deposer la voix sur MEGA
+        run: rclone copy voix "mega:$PROJECT_NAME/stage2_raw/voix"
 
-      - name: Stage 2b — Generation video (${{ inputs.video_engine }} / ${{ inputs.step_mode }})
+  video:
+    name: Video ${{ matrix.scene }}
+    needs: [plan, moteur]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: ${{ fromJSON(needs.plan.outputs.scenes) }}
+    env:
+      SCENE: ${{ matrix.scene }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: private
+          persist-credentials: false
+          sparse-checkout: scenes
+      - uses: actions/download-artifact@v7
+        with:
+          name: moteur-stage2
+          path: moteur
+      - name: Connexion MEGA
+        uses: ./.github/actions/mega
+        with:
+          email: ${{ secrets.MEGA_EMAIL }}
+          password: ${{ secrets.MEGA_PASSWORD }}
+      - name: Recuperer l'image et un resultat brut deja calcule
+        id: reprise
         run: |
-          bash scripts/fabriquer-etapes.sh             --private-dir private             --images-dir work/stage1_images             --out-dir work/stage2_raw             --scene-id "$SCENE_ID"             --engine "$VIDEO_ENGINE"             --mode "$STEP_MODE" > /tmp/video.log 2>&1 || {
-              grep -v -i 'prompt\|texte' /tmp/video.log | tail -n 30
-              rm -f /tmp/video.log
-              exit 1
-            }
-          rm -f /tmp/video.log
-          echo "Raw clips count: $(find work/stage2_raw -name '*.mp4' | wc -l)"
+          mkdir -p travail
+          cp "private/scenes/$PROJECT_NAME/$SCENE.json" travail/scene.json
+          rclone copyto "mega:$PROJECT_NAME/stage1_images/$SCENE.png" travail/image.png \
+            || { echo "::error::image absente : lancer d'abord le stage 1"; exit 1; }
+          brut="mega:$PROJECT_NAME/stage2_raw/latents/$SCENE"
+          emp=$( (jq -cS '{texte,graine,largeur,hauteur,images}' travail/scene.json; cat travail/image.png) | sha256sum | cut -c1-16)
+          echo "emp=$emp" >> "$GITHUB_OUTPUT"
+          if [ "$(rclone cat "$brut.txt" 2>/dev/null)" = "$emp" ] && rclone copyto "$brut.npy" travail/latent.npy; then
+            echo "deja=oui" >> "$GITHUB_OUTPUT"
+          else echo "deja=non" >> "$GITHUB_OUTPUT"; fi
+      - name: Installer les outils et les modeles
+        env:
+          DEJA: ${{ steps.reprise.outputs.deja }}
+        run: |
+          chmod +x moteur/sd-cli
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          mkdir -p modeles && cd modeles
+          hf=https://huggingface.co
+          prendre() { curl -fsSL --retry 5 --retry-all-errors -C - -o "$1" "$2"; }
+          prendre petit-vae.safetensors https://github.com/madebyollin/taehv/raw/refs/heads/main/safetensors/taew2_2.safetensors
+          if [ "$DEJA" != oui ]; then
+            sudo fallocate -l 8G /swap-ia && sudo chmod 600 /swap-ia && sudo mkswap /swap-ia >/dev/null && sudo swapon /swap-ia
+            prendre wan.gguf "$hf/hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF/resolve/main/Wan2_2-TI2V-5B-Turbo-Q8_0.gguf"
+            prendre umt5.gguf "$hf/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q8_0.gguf"
+            prendre vae.safetensors "$hf/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors"
+          fi
+      - name: Animer l'image (Wan 2.2)
+        if: steps.reprise.outputs.deja != 'oui'
+        env:
+          EMP: ${{ steps.reprise.outputs.emp }}
+        run: |
+          bash scripts/animer_scene.sh animer travail/scene.json travail/image.png moteur/sd-cli modeles travail/latent.npy travail/clip.mp4
+          brut="mega:$PROJECT_NAME/stage2_raw/latents/$SCENE"
+          rclone copyto travail/latent.npy "$brut.npy"
+          echo "$EMP" > travail/emp.txt && rclone copyto travail/emp.txt "$brut.txt"
+      - name: Decoder et deposer la video sur MEGA
+        run: |
+          bash scripts/animer_scene.sh decoder travail/scene.json travail/image.png moteur/sd-cli modeles travail/latent.npy travail/clip.mp4
+          rclone copyto travail/clip.mp4 "mega:$PROJECT_NAME/stage2_raw/$SCENE.mp4"
 
-      - name: Uploader vers Mega /stage2_raw/ puis poser READY.json
+  pret:
+    needs: [voix, video]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Connexion MEGA
+        uses: ./.github/actions/mega
+        with:
+          email: ${{ secrets.MEGA_EMAIL }}
+          password: ${{ secrets.MEGA_PASSWORD }}
+      - name: Poser READY.json
         run: |
-          mega-mkdir -p "/${PROJECT_NAME}/stage2_raw" > /dev/null 2>&1 || true
-          mega-put -c work/stage2_raw/* "/${PROJECT_NAME}/stage2_raw/" > /tmp/mega_put.log 2>&1 || { echo "ERR_MEGA_UPLOAD"; rm -f /tmp/mega_put.log; exit 1; }
-          rm -f /tmp/mega_put.log
-          jq -n --arg p "$PROJECT_NAME" --arg e "$VIDEO_ENGINE" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)"             '{project: $p, stage: "stage2_raw", engine: $e, completed_at: $t}' > /tmp/READY.json
-          mega-put -c /tmp/READY.json "/${PROJECT_NAME}/stage2_raw/READY.json" > /dev/null 2>&1
-          rm -f /tmp/READY.json
-          echo "Stage 2 complete."
-
-      - name: Nettoyage logs temporaires
-        if: always()
-        run: |
-          rm -f /tmp/tts.log /tmp/video.log /tmp/mega_auth.log /tmp/mega_put.log /tmp/READY.json
-          mega-logout > /dev/null 2>&1 || true
+          jq -n --arg p "$PROJECT_NAME" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{project: $p, stage: "stage2_raw", engine: "wan-2.2", completed_at: $t}' > READY.json
+          rclone copyto READY.json "mega:$PROJECT_NAME/stage2_raw/READY.json"

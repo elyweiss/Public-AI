@@ -27,16 +27,16 @@ on:
         default: "sacoche-magnetique-gym"
         type: string
       scenario_path:
-        description: "Chemin du scenario dans Private-Ai"
-        required: true
-        default: "projets/sacoche-magnetique-gym/scenario.md"
+        description: "Chemin du scenario (vide = projets/<projet>/scenario.md)"
+        required: false
+        default: ""
         type: string
       langue:
-        description: "Langue cible (fr, en, ar)"
+        description: "Langue cible (fr, en)"
         required: true
         default: "fr"
         type: choice
-        options: ["fr", "en", "ar"]
+        options: ["fr", "en"]
       aspect_ratio:
         description: "Format cible"
         required: true
@@ -55,13 +55,16 @@ jobs:
       scenes_json: ${{ steps.split.outputs.scenes_json }}
     env:
       PROJECT_NAME: ${{ inputs.project_name }}
-      SCENARIO_PATH: ${{ inputs.scenario_path }}
+      SCENARIO_PATH: ${{ inputs.scenario_path || format('projets/{0}/scenario.md', inputs.project_name) }}
       LANGUE: ${{ inputs.langue }}
       ASPECT_RATIO: ${{ inputs.aspect_ratio }}
       PRIVATE_REPO: elyweiss/Private-Ai
-      PRIVATE_REPO_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
 
     steps:
+      - name: Verifier le nom du projet
+        run: |
+          [[ "$PROJECT_NAME" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::nom de projet invalide (lettres, chiffres, tirets, sans espace)"; exit 1; }
+
       - name: Checkout Public-AI
         uses: actions/checkout@v4
 
@@ -69,12 +72,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ env.PRIVATE_REPO }}
-          token: ${{ env.AI_WORKFLOW_TOKEN }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: private
 
       - name: Installer dependances legeres open source
         run: |
-          python3 -m pip install --quiet langdetect jsonschema
+          python3 -m pip install --quiet --break-system-packages langdetect jsonschema
 
       - name: Decouper le scenario et generer les JSON (mode discret)
         id: split
@@ -93,5 +97,10 @@ jobs:
             echo "No JSON changes to commit."
           else
             git commit -m "chore(${PROJECT_NAME}): generate scene & brief JSONs"
-            git push
+            # Un autre projet peut ecrire au meme moment : reprendre sa version, puis renvoyer.
+            for essai in 1 2 3 4 5; do
+              git push -q && exit 0
+              sleep $((essai * 3)); git pull -q --rebase
+            done
+            echo "::error::envoi vers le depot prive impossible"; exit 1
           fi
