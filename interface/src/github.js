@@ -75,7 +75,11 @@ export async function creerDepot(env, fiche) {
   return r.id;
 }
 
-export const ecrireFiche = (env, id, fiche) => github(env, "PATCH", `/repos/${env.DEPOT_PRIVE}/releases/${id}`, { body: JSON.stringify(fiche) });
+export const supprimerFichier = (env, chemin, message, sha) =>
+  github(env, "DELETE", `/repos/${env.DEPOT_PRIVE}/contents/${chemin}`, { message, sha, branch: env.BRANCHE });
+
+export const ecrireFiche = (env, id, fiche) =>
+  github(env, "PATCH", `/repos/${env.DEPOT_PRIVE}/releases/${id}`, { name: `Dépôt ${fiche.projet}`, body: JSON.stringify(fiche) });
 export const supprimerDepot = (env, id) => github(env, "DELETE", `/repos/${env.DEPOT_PRIVE}/releases/${id}`);
 export const supprimerPiece = (env, id) => github(env, "DELETE", `/repos/${env.DEPOT_PRIVE}/releases/assets/${id}`);
 

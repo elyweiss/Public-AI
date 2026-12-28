@@ -51,10 +51,10 @@ function envoyerFichier(chemin, fichier, progres) {
 
 const vierge = () => ({
   nom: "", existe: false, remplacer: false, texte: "", scenario: null, langue: "fr", format: "9:16",
-  photos: [], inconnues: [], audio: null, transcription: "", messages: [], occupe: false, envoi: null, depot: null,
+  photos: [], inconnues: [], audio: null, transcription: "", messages: [], occupe: false, envoi: null, depot: null, edition: null,
 });
 let etat = vierge();
-let suivi = null; // { id, donnees, erreur }
+let suivi = null; // { id, donnees, erreur, edition }
 let vue = "nouvelle";
 let minuterie = 0;
 
@@ -103,6 +103,7 @@ async function choisirNom(texte) {
 
 function choisirScenario(texte) {
   etat.texte = texte;
+  etat.edition = null;
   etat.scenario = lireScenario(texte);
   etat.langue = etat.scenario.langue || etat.langue;
   etat.format = etat.scenario.format || etat.format;
@@ -234,6 +235,8 @@ function choisirFichier(accept, multiple, attendu) {
   c.onchange = () => { const choisis = [...c.files]; modifier(() => recevoirFichiers(choisis, attendu))(); };
   c.click();
 }
+const OPTIONS_LANGUE = LANGUES.map((l) => [l, { fr: "Français", en: "Anglais" }[l]]);
+const OPTIONS_FORMAT = FORMATS.map((f) => [f, { "9:16": "9:16 vertical", "16:9": "16:9 horizontal" }[f]]);
 const TYPES_PHOTO = "image/png,image/jpeg,image/webp";
 const TYPES_AUDIO = AUDIOS.map((a) => `.${a}`).join(",") + ",audio/*";
 
@@ -243,7 +246,7 @@ function vueNouvelle() {
 
   if (etat.nom || etat.scenario) fil.push(bot(p("Collez le texte de scenario.md, ou joignez le fichier.")));
   if (etat.scenario) fil.push(carteScenario());
-  if (etat.scenario && !etat.scenario.erreurs.length) {
+  if (etat.scenario && !etat.scenario.erreurs.length && !etat.edition) {
     fil.push(carteFichiers());
     if (etat.nom) fil.push(carteLancement());
     else fil.push(bot(p("Il manque encore le nom du projet.")));
@@ -253,14 +256,36 @@ function vueNouvelle() {
   return fil;
 }
 
+/** Zone de texte du scénario, avec les erreurs mises à jour pendant la frappe. */
+function editeurScenario(edition, changement) {
+  const retour = el("div", { className: "champ" });
+  const verifier = () => {
+    const s = lireScenario(edition.texte);
+    retour.replaceChildren(
+      s.erreurs.length ? el("ul", { className: "erreur" }, s.erreurs.map((e) => el("li", {}, e))) : p(`${s.scenes.length} scène${s.scenes.length > 1 ? "s" : ""}, aucune erreur.`, "doux"),
+      ...(s.alertes.length ? [el("ul", { className: "alerte" }, s.alertes.map((e) => el("li", {}, e)))] : []));
+    changement?.(s);
+  };
+  const zone = el("textarea", { className: "scenario", ariaLabel: "Texte de scenario.md", spellcheck: false, value: edition.texte,
+    oninput: (e) => { edition.texte = e.target.value; verifier(); } });
+  verifier();
+  return [zone, retour];
+}
+
 function carteScenario() {
   const s = etat.scenario;
+  if (etat.edition) {
+    return carte(el("h2", {}, "Modifier scenario.md"), editeurScenario(etat.edition),
+      el("div", { className: "actions" },
+        bouton("Valider", modifier(() => choisirScenario(etat.edition.texte)), { className: "principal" }),
+        bouton("Annuler", () => { etat.edition = null; dessiner(); })));
+  }
   return carte(
     el("h2", {}, s.erreurs.length ? "scenario.md : à corriger" : `scenario.md : ${s.scenes.length} scène${s.scenes.length > 1 ? "s" : ""}`),
     s.erreurs.length ? el("ul", { className: "erreur" }, s.erreurs.map((e) => el("li", {}, e))) : p(s.scenes.map((x) => x.id).join(", "), "doux"),
     s.alertes.length > 0 && el("ul", { className: "alerte" }, s.alertes.map((e) => el("li", {}, e))),
     s.projet && etat.nom && s.projet !== etat.nom && p(`Le scénario indique « ${s.projet} ». C'est « ${etat.nom} » qui sera utilisé.`, "doux"),
-    s.erreurs.length > 0 && p("Collez la version corrigée dans le champ du bas."),
+    !etat.envoi && el("div", { className: "actions" }, bouton("Modifier", () => { etat.edition = { texte: etat.texte }; dessiner(); })),
   );
 }
 
@@ -312,12 +337,11 @@ function carteLancement() {
   const choix = (nom, cle, valeurs) => el("label", { className: "champ" }, nom,
     el("select", { disabled: Boolean(etat.envoi), onchange: modifier((e) => { etat[cle] = e.target.value; garder(); }) },
       valeurs.map(([v, t]) => el("option", { value: v, selected: etat[cle] === v }, t))));
-  const noms = { fr: "Français", en: "Anglais" };
   const c = carte(
     el("h2", {}, "Lancer la chaîne"),
     el("div", { className: "choix" },
-      choix("Langue de la voix", "langue", LANGUES.map((l) => [l, noms[l]])),
-      choix("Format", "format", FORMATS.map((f) => [f, f === "9:16" ? "9:16 vertical" : "16:9 horizontal"]))),
+      choix("Langue de la voix", "langue", OPTIONS_LANGUE),
+      choix("Format", "format", OPTIONS_FORMAT)),
     etat.existe && el("label", { className: "coche" },
       el("input", { type: "checkbox", checked: etat.remplacer, disabled: Boolean(etat.envoi), onchange: modifier((e) => { etat.remplacer = e.target.checked; }) }),
       el("span", {}, `Le projet ${etat.nom} existe déjà. Remplacer son scénario, et les fichiers du même nom sur MEGA.`)),
@@ -347,6 +371,7 @@ const LUS = { ok: "terminé", echec: "échec", attente: "en attente", saute: "no
 function vueSuivi() {
   const d = suivi.donnees;
   if (!d) return [bot(p(suivi.erreur || "Chargement…", suivi.erreur ? "erreur" : "doux"))];
+  if (suivi.edition) return [carteModification(d)];
   const titres = {
     depot: "L'envoi n'est pas terminé.", copie: "Copie vers MEGA en cours.", echec: "Arrêté.",
     encours: "La chaîne tourne. Vous pouvez fermer cette page, elle continue sans vous.", fini: "La vidéo est prête.",
@@ -366,11 +391,44 @@ function vueSuivi() {
         try { await api("POST", `/depots/${suivi.id}/lancer`, {}); } catch (x) { suivi.erreur = x.message; dessiner(); return; }
         actualiser();
       }, { className: "principal" }),
+      d.modifiable && bouton("Modifier le scénario", async (e) => {
+        e.target.disabled = true;
+        const courant = suivi;
+        try { courant.edition = await api("GET", `/depots/${courant.id}/scenario`); courant.erreur = ""; } catch (x) { courant.erreur = x.message; }
+        dessiner();
+      }),
       (d.relance || d.etat === "depot") && bouton("Supprimer ce dépôt", async () => {
         try { await api("DELETE", `/depots/${suivi.id}`); ouvrirListe(); } catch (x) { suivi.erreur = x.message; dessiner(); }
       }),
       d.lien && el("a", { href: d.lien, target: "_blank", rel: "noreferrer" }, "Voir le détail sur GitHub"),
     ))];
+}
+
+function carteModification(d) {
+  const e = suivi.edition, courant = suivi;
+  const choix = (nom, cle, valeurs) => el("label", { className: "champ" }, nom,
+    el("select", { onchange: (x) => { e[cle] = x.target.value; } }, valeurs.map(([v, t]) => el("option", { value: v, selected: e[cle] === v }, t))));
+  const envoyer = bouton("Enregistrer et relancer", async () => {
+    envoyer.disabled = true;
+    e.projet = nettoyerNom(e.projet);
+    try {
+      await api("PUT", `/depots/${courant.id}/scenario`, e);
+      Object.assign(courant, { edition: null, erreur: "", donnees: null });
+      dessiner();
+      await actualiser();
+    } catch (x) { courant.erreur = [x.message, ...(x.erreurs || []).slice(1)].join(" "); dessiner(); }
+  }, { className: "principal" });
+  return carte(
+    el("h2", {}, `Modifier ${d.projet}`),
+    el("label", { className: "champ" }, "Nom du projet",
+      el("input", { value: e.projet, disabled: d.lance, oninput: (x) => { e.projet = x.target.value; } })),
+    d.lance && p("Le nom ne change plus : le dossier de ce projet existe déjà sur MEGA.", "doux"),
+    el("div", { className: "choix" },
+      choix("Langue de la voix", "langue", OPTIONS_LANGUE), choix("Format", "format", OPTIONS_FORMAT)),
+    editeurScenario(e, (s) => { envoyer.disabled = s.erreurs.length > 0; }),
+    p("Les photos et la voix déjà déposées sont réutilisées. Gardez leurs noms dans le scénario.", "doux"),
+    courant.erreur && el("p", { className: "erreur", role: "alert" }, courant.erreur),
+    el("div", { className: "actions" }, envoyer, bouton("Annuler", () => { courant.edition = null; courant.erreur = ""; dessiner(); })));
 }
 
 let liste = null, erreurListe = "";

@@ -45,7 +45,7 @@ export function resumer(fiche, copie, superviseur, taches) {
     etapes[1].etat = "ok";
     const fini = superviseur?.status === "completed";
     const etat = !fini ? "encours" : superviseur.conclusion === "success" ? "fini" : "echec";
-    return { etat, etapes, lien: lien(superviseur), erreur: etat === "echec" ? "Une étape de la chaîne a échoué. Ouvrez le détail sur GitHub, puis « Re-run failed jobs » pour reprendre à cette étape." : "" };
+    return { etat, etapes, lien: lien(superviseur), modifiable: fini, erreur: etat === "echec" ? "Une étape de la chaîne a échoué. Ouvrez le détail sur GitHub, puis « Re-run failed jobs » pour reprendre à cette étape. Si le scénario est en cause, modifiez-le ici." : "" };
   }
   if (!fiche.copie) return { etat: "depot", etapes, lien: "", erreur: "" };
   if (copie?.status !== "completed") {
@@ -53,5 +53,5 @@ export function resumer(fiche, copie, superviseur, taches) {
     return { etat: "copie", etapes, lien: lien(copie), erreur: "" };
   }
   etapes[1].etat = "echec";
-  return { etat: "echec", etapes, lien: lien(copie), relance: true, erreur: fiche.erreur || "La copie vers MEGA s'est arrêtée. La chaîne n'a pas été lancée." };
+  return { etat: "echec", etapes, lien: lien(copie), relance: true, modifiable: true, erreur: fiche.erreur || "La copie vers MEGA s'est arrêtée. La chaîne n'a pas été lancée." };
 }

@@ -46,6 +46,7 @@ header button[aria-pressed="true"] { color: var(--encre); font-weight: 600; back
 .ligne .vide { border: 1px dashed var(--doux); }
 .champ { display: grid; gap: 6px; }
 .champ textarea { width: 100%; min-height: 84px; resize: vertical; }
+.scenario { width: 100%; min-height: 45vh; resize: vertical; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
 .choix { display: flex; flex-wrap: wrap; gap: 16px; }
 .coche { display: flex; gap: 10px; align-items: flex-start; }
 .coche input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }

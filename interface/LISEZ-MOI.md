@@ -28,6 +28,12 @@ Relancer ce workflow après un changement de mot de passe, de jeton ou de code. 
 
 `node outils/fichier-unique.mjs worker.js` fabrique un seul fichier à coller dans l'éditeur Cloudflare (Workers & Pages, Create Worker, Edit code). Les étapes 2 et 3 sont alors inutiles : ajouter dans Settings, Variables and Secrets, deux secrets `JETON_GITHUB` (la valeur de `AI_WORKFLOW_TOKEN`) et `MOT_DE_PASSE`. Recoller le fichier après chaque changement de code.
 
+## Modifier un projet
+
+- **Avant l'envoi :** « Modifier » sur le nom ou sur `scenario.md`.
+- **Après :** « Mes vidéos », ouvrir le projet, « Modifier le scénario ». Possible quand rien ne tourne. Les fichiers déjà déposés sont réutilisés, et le projet est relancé depuis le stage 0.
+- Le nom peut changer tant que la chaîne n'a pas été lancée. Ensuite, son dossier MEGA existe et le nom est fixe.
+
 ## Limites
 
 - 95 Mo par fichier, 40 fichiers par projet.
