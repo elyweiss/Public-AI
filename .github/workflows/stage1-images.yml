@@ -74,6 +74,8 @@ jobs:
           # Code 3 : dossier absent. Un projet sans aucune photo est valable.
           rclone copy "mega:${PROJECT_NAME}/inputs" work/inputs > /tmp/mega_get.log 2>&1 || [ $? -eq 3 ] || { echo "ERR_MEGA_INPUTS"; rm -f /tmp/mega_get.log; exit 1; }
           rm -f /tmp/mega_get.log
+          # Essai depuis une autre branche : photos prises dans le depot prive.
+          if [ "$GITHUB_REF_NAME" != main ] && [ -d "private/essais/$PROJECT_NAME/inputs" ]; then cp private/essais/"$PROJECT_NAME"/inputs/* work/inputs/; fi
           echo "Inputs count: $(find work/inputs -type f | wc -l)"
 
       - name: Fabriquer les images des scenes (mode discret)
