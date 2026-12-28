@@ -45,7 +45,8 @@ def trouver(dossier, nom):
         trouves = [p for p in fichiers if test(p)]
         if trouves:
             return trouves[0]
-    raise ErreurImage(f"{nom} introuvable dans inputs sur MEGA")
+    presents = ", ".join(p.name for p in fichiers) or "aucun"
+    raise ErreurImage(f"{nom} introuvable dans inputs sur MEGA. Fichiers presents : {presents}")
 
 
 def multipart(champs, images):
