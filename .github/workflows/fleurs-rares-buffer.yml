@@ -1,0 +1,68 @@
+name: Publier fleurs rares sur TikTok
+
+# Envoie à Buffer les vidéos de la file d'attente MEGA (videos/fleurs-rares/a-publier/),
+# chacune à son heure. Peut aussi publier tout de suite une vidéo déjà faite.
+
+on:
+  schedule:
+    # Quatre passages par jour suffisent : chacun couvre les 14 heures suivantes.
+    - cron: "20 1,7,13,19 * * *"
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "verifier : contrôle la clé Buffer. file : envoie la file d'attente. video : publie tout de suite une vidéo"
+        required: true
+        default: verifier
+        type: choice
+        options: [verifier, file, video]
+      video:
+        description: "Pour « video » : un morceau du nom, par exemple pavot-bleu_galaxie (la plus récente est choisie)"
+        type: string
+      mode:
+        description: "automatique, ou notification sur le téléphone pour ajouter un son TikTok soi-même"
+        required: true
+        default: automatique
+        type: choice
+        options: [automatique, notification]
+
+permissions:
+  contents: read
+
+# Un seul envoi à la fois : une vidéo ne part jamais deux fois.
+concurrency:
+  group: fleurs-rares-buffer
+  cancel-in-progress: false
+
+jobs:
+  envoi:
+    name: Envoyer à Buffer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'file' }}
+      VIDEO: ${{ inputs.video }}
+      MODE: ${{ inputs.mode || 'automatique' }}
+      BUFFER_API_TOKEN: ${{ secrets.BUFFER_API_TOKEN }}
+      BUFFER_CHANNEL_ID: ${{ secrets.BUFFER_CHANNEL_ID }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Contrôler la clé Buffer
+        if: env.ACTION != 'file'
+        run: python3 fleurs-rares/envoyer.py --verifier
+      - name: Installer FFmpeg et l'accès MEGA
+        if: env.ACTION != 'verifier'
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-numpy >/dev/null
+          bash fleurs-rares/mega.sh
+      - name: Envoyer la file d'attente
+        if: env.ACTION == 'file'
+        run: python3 fleurs-rares/envoyer.py --mode "$MODE"
+      - name: Publier une vidéo avec une musique neuve
+        if: env.ACTION == 'video'
+        run: |
+          [ -n "$VIDEO" ] || { echo "::error::indiquer un morceau du nom de la vidéo"; exit 1; }
+          python3 fleurs-rares/envoyer.py --video "$VIDEO" --mode "$MODE"

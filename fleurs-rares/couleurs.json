@@ -1,0 +1,22 @@
+{
+  "rouge":     {"ombre": "#2a0204", "petale": "#e0230c", "lumiere": "#ff8a4a", "tige": "#4a2a1c", "lueur": "#ffb066", "fond": "#0a0506"},
+  "violet":    {"ombre": "#12032e", "petale": "#7a1fe0", "lumiere": "#dc8cff", "tige": "#3a3048", "lueur": "#ff5cf0", "fond": "#050308"},
+  "blanc":     {"ombre": "#16181c", "petale": "#aeb4bc", "lumiere": "#ffffff", "tige": "#4a4e54", "lueur": "#ffffff", "fond": "#040405"},
+  "bleu":      {"ombre": "#020a33", "petale": "#1550f0", "lumiere": "#86d4ff", "tige": "#243648", "lueur": "#9af4ff", "fond": "#020409"},
+  "turquoise": {"ombre": "#02221f", "petale": "#07b8a4", "lumiere": "#a6ffe6", "tige": "#1f4038", "lueur": "#e8ffb0", "fond": "#020706"},
+  "rose":      {"ombre": "#2e0318", "petale": "#f02a86", "lumiere": "#ffb4d6", "tige": "#40303a", "lueur": "#ffe0a8", "fond": "#080306"},
+  "or":        {"ombre": "#2a1200", "petale": "#ec8c06", "lumiere": "#ffe890", "tige": "#443618", "lueur": "#fff4c4", "fond": "#070502"},
+  "vert":      {"ombre": "#04200a", "petale": "#2cc83c", "lumiere": "#dcff9a", "tige": "#24402a", "lueur": "#f4ffb4", "fond": "#030603"},
+  "noir":      {"ombre": "#07060a", "petale": "#3a2f46", "lumiere": "#c9b4dc", "tige": "#1e1c24", "lueur": "#ff4a5e", "fond": "#040306"},
+
+  "galaxie":    {"ombre": "#0b0442", "petale": "#8a1cf0", "lumiere": "#ff9be8", "tige": "#2c2c58", "lueur": "#7df0ff", "fond": "#04030c", "petale_bas": "#1238e8", "lumiere_bas": "#6cc8ff"},
+  "braise":     {"ombre": "#3a0204", "petale": "#ff4a08", "lumiere": "#ffe27a", "tige": "#40201a", "lueur": "#ffd070", "fond": "#0a0302", "petale_bas": "#c40a28", "lumiere_bas": "#ff6a3c"},
+  "glacier":    {"ombre": "#04204a", "petale": "#38a8e8", "lumiere": "#f4feff", "tige": "#2a4256", "lueur": "#ffc0ea", "fond": "#02060b", "petale_bas": "#2348c8", "lumiere_bas": "#8cc4ff"},
+  "aurore":     {"ombre": "#062a3a", "petale": "#12d08a", "lumiere": "#d4ffb0", "tige": "#1e3c40", "lueur": "#ff8cf0", "fond": "#02060a", "petale_bas": "#6a28e0", "lumiere_bas": "#c890ff"},
+  "crepuscule": {"ombre": "#2c0638", "petale": "#ff5a4a", "lumiere": "#ffd89a", "tige": "#3c2840", "lueur": "#ffe6a0", "fond": "#080310", "petale_bas": "#8a1cb4", "lumiere_bas": "#f078d0"},
+  "emeraude":   {"ombre": "#02281e", "petale": "#08b46a", "lumiere": "#ffe9a0", "tige": "#1c3c2c", "lueur": "#ffd25a", "fond": "#020604", "petale_bas": "#046a78", "lumiere_bas": "#6ce8d0"},
+  "opale":      {"ombre": "#2a2454", "petale": "#e8a0d8", "lumiere": "#ffffff", "tige": "#444460", "lueur": "#a8ffe8", "fond": "#06050c", "petale_bas": "#5c9cf0", "lumiere_bas": "#d0f0ff"},
+  "rubis":      {"ombre": "#2e0010", "petale": "#d4063c", "lumiere": "#ff9ab0", "tige": "#36202a", "lueur": "#ffd8a0", "fond": "#080204", "petale_bas": "#5c0a5a", "lumiere_bas": "#e050b0"},
+  "neon":       {"ombre": "#30043c", "petale": "#ff1e9c", "lumiere": "#ffc4ec", "tige": "#302c50", "lueur": "#4cf4ff", "fond": "#06030c", "petale_bas": "#04a8e0", "lumiere_bas": "#90f8ff"},
+  "lune":       {"ombre": "#14143a", "petale": "#7a86d8", "lumiere": "#fff4dc", "tige": "#343a54", "lueur": "#ffe2a0", "fond": "#04050a", "petale_bas": "#3a3a9c", "lumiere_bas": "#a8b0f4"}
+}

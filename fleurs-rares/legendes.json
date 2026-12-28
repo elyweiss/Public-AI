@@ -1,0 +1,61 @@
+{
+  "fleurs": {
+    "pavot-bleu": "Himalayan Poppy",
+    "orchidee-fantome": "Ghost Orchid",
+    "reine-de-la-nuit": "Queen of the Night",
+    "fleur-chauve-souris": "Bat Flower",
+    "liane-de-jade": "Jade Vine",
+    "camelia-middlemist": "Middlemist Camellia",
+    "lycoris": "Spider Lily"
+  },
+  "nature": {
+    "pluie": "Lotus Rain",
+    "neige": "Snowy Forest",
+    "tornade": "Tornado",
+    "desert": "Desert Night",
+    "mer": "Ocean Waves",
+    "aurore-boreale": "Northern Lights",
+    "volcan": "Volcano Eruption",
+    "meduses": "Jellyfish",
+    "foret": "Firefly Forest",
+    "automne": "Autumn Leaves"
+  },
+  "couleurs": {
+    "galaxie": "Galaxy",
+    "braise": "Ember",
+    "glacier": "Glacier",
+    "aurore": "Aurora",
+    "crepuscule": "Twilight",
+    "emeraude": "Emerald",
+    "opale": "Opal",
+    "rubis": "Ruby",
+    "neon": "Neon",
+    "lune": "Moonlight",
+    "rouge": "Red",
+    "violet": "Purple",
+    "blanc": "White",
+    "bleu": "Blue",
+    "turquoise": "Turquoise",
+    "rose": "Pink",
+    "or": "Golden",
+    "vert": "Green",
+    "noir": "Black"
+  },
+  "textes": [
+    "{nom} ✨ 4K video wallpaper for your phone. Save it and set it as your live wallpaper!",
+    "Your lock screen deserves this 🌙 {nom}, vertical 4K live wallpaper for iPhone and Android.",
+    "{nom}, glowing in the dark 🌌 A looping live wallpaper made for your smartphone. Which color should be next?",
+    "Looking for a video wallpaper? {nom} 🔥 4K, vertical, perfect loop.",
+    "{nom} 💫 Aesthetic 4K live wallpaper for mobile, with relaxing sound and a seamless loop.",
+    "Turn your phone into this 😍 {nom} live wallpaper in 4K. Save it for later!"
+  ],
+  "hashtags": [
+    "#wallpaper #livewallpaper #videowallpaper #viralwallpaper",
+    "#wallpaper #livewallpaper #4kwallpaper #phonewallpaper",
+    "#livewallpaper #videowallpaper #mobilewallpaper #aesthetic"
+  ],
+  "cinquième hashtag": {
+    "fleurs": "#flowers",
+    "nature": "#nature"
+  }
+}
