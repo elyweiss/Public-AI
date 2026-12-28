@@ -97,5 +97,10 @@ jobs:
             echo "No JSON changes to commit."
           else
             git commit -m "chore(${PROJECT_NAME}): generate scene & brief JSONs"
-            git push
+            # Un autre projet peut ecrire au meme moment : reprendre sa version, puis renvoyer.
+            for essai in 1 2 3 4 5; do
+              git push -q && exit 0
+              sleep $((essai * 3)); git pull -q --rebase
+            done
+            echo "::error::envoi vers le depot prive impossible"; exit 1
           fi
