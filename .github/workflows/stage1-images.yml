@@ -1,4 +1,4 @@
-name: Stage 1 - Image Generation (Flux.1)
+name: Stage 1 - Image Generation (Flux)
 
 on:
   workflow_call:
@@ -31,21 +31,19 @@ on:
         options:
           - "9:16"
           - "16:9"
-          - "both"
 
 permissions:
   contents: read
 
 jobs:
   generate-images:
-    runs-on: ubuntu-latest # Remplacer par runner GPU self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       PROJECT_NAME: ${{ inputs.project_name }}
       SCENE_ID: ${{ inputs.scene_id }}
       ASPECT_RATIO: ${{ inputs.aspect_ratio }}
       PRIVATE_REPO: elyweiss/Private-Ai
-      COMFYUI_URL: ${{ secrets.COMFYUI_URL }}
 
     steps:
       - name: Checkout Public-AI
@@ -59,9 +57,10 @@ jobs:
           token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: private
 
-      - name: Verifier l'authentification Mega & dependances
+      - name: Installer les dependances
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq jq imagemagick
+          sudo apt-get update -qq && sudo apt-get install -y -qq jq imagemagick >/dev/null
+          python3 -m pip install --quiet --break-system-packages pillow
 
       - name: Connexion MEGA
         uses: ./.github/actions/mega
@@ -76,15 +75,13 @@ jobs:
           rm -f /tmp/mega_get.log
           echo "Inputs count: $(find work/inputs -type f | wc -l)"
 
-      - name: Executer ComfyUI Flux.1 (mode discret)
+      - name: Fabriquer les images des scenes (mode discret)
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: |
-          bash scripts/generer-images.sh             --private-dir private             --inputs-dir work/inputs             --out-dir work/stage1_images             --scene-id "$SCENE_ID"             --ratio "$ASPECT_RATIO" > /tmp/stage1.log 2>&1 || {
-              grep -v -i 'prompt\|texte' /tmp/stage1.log | tail -n 30
-              rm -f /tmp/stage1.log
-              exit 1
-            }
-          rm -f /tmp/stage1.log
-          echo "Stage 1 outputs: $(find work/stage1_images -maxdepth 1 -type f | wc -l)"
+          python3 scripts/generer_images_scenes.py --scenes "private/scenes/$PROJECT_NAME" \
+            --inputs work/inputs --sortie work/stage1_images --scene-id "$SCENE_ID"
 
       - name: Valider resolution, ratio et integrite des images
         run: |
@@ -99,7 +96,19 @@ jobs:
           rm -f /tmp/READY.json
           echo "Stage 1 complete."
 
+      # Essai depuis une autre branche : copie dans le depot prive, pour controler le resultat.
+      - name: Copie de controle (branches d'essai)
+        if: github.ref_name != 'main'
+        env:
+          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
+        run: |
+          for f in work/stage1_images/*.png; do
+            jq -n --rawfile c <(base64 -w0 "$f") --arg b "$GITHUB_REF_NAME" --arg m "Essai $PROJECT_NAME : $(basename "$f")" \
+              '{message:$m,branch:$b,content:$c}' > /tmp/envoi.json
+            gh api -X PUT "repos/$PRIVATE_REPO/contents/essais/$PROJECT_NAME/$GITHUB_RUN_ID-$(basename "$f")" --input /tmp/envoi.json --silent
+          done
+
       - name: Nettoyage logs temporaires
         if: always()
         run: |
-          rm -f /tmp/stage1.log /tmp/mega_get.log /tmp/mega_put.log /tmp/READY.json
+          rm -f /tmp/mega_get.log /tmp/mega_put.log /tmp/READY.json

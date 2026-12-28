@@ -40,6 +40,7 @@ jobs:
       PROJECT_NAME: ${{ inputs.project_name }}
       COMPOSITION_ID: ${{ inputs.composition_id }}
       OUTPUT_FILE: ${{ inputs.output_filename }}
+      PRIVATE_REPO: elyweiss/Private-Ai
 
     steps:
       - name: Checkout Public-AI
@@ -56,6 +57,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg
           cd remotion && npm ci --silent
+          npx remotion browser ensure --chrome-mode=headless-shell
 
       - name: Connexion MEGA
         uses: ./.github/actions/mega
@@ -72,7 +74,8 @@ jobs:
       - name: Rendu video HD avec Remotion
         run: |
           cd remotion
-          npx remotion render src/index.ts "$COMPOSITION_ID" "../work/stage4_output/${OUTPUT_FILE}"             --props="public/manifest.json"             --codec=h264 > /tmp/remotion.log 2>&1 || {
+          npx remotion render src/index.ts "$COMPOSITION_ID" "../work/stage4_output/${OUTPUT_FILE}" \
+            --props="public/manifest.json" --codec=h264 --chrome-mode=headless-shell --log=error > /tmp/remotion.log 2>&1 || {
               tail -n 30 /tmp/remotion.log
               rm -f /tmp/remotion.log
               exit 1
@@ -94,6 +97,18 @@ jobs:
           rclone copyto "work/stage4_output/${OUTPUT_FILE}" "mega:${PROJECT_NAME}/stage4_output/${OUTPUT_FILE}" > /dev/null 2>&1 || { echo "ERR_UPLOAD_FINAL"; exit 1; }
           rclone copyto "work/stage4_output/render_summary.json" "mega:${PROJECT_NAME}/stage4_output/render_summary.json" > /dev/null 2>&1
           echo "Stage 4 complete."
+
+      # Essai depuis une autre branche : copie dans le depot prive, pour controler le resultat.
+      - name: Copie de controle (branches d'essai)
+        if: github.ref_name != 'main'
+        env:
+          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
+        run: |
+          for f in "work/stage4_output/$OUTPUT_FILE"; do
+            jq -n --rawfile c <(base64 -w0 "$f") --arg b "$GITHUB_REF_NAME" --arg m "Essai $PROJECT_NAME : $(basename "$f")" \
+              '{message:$m,branch:$b,content:$c}' > /tmp/envoi.json
+            gh api -X PUT "repos/$PRIVATE_REPO/contents/essais/$PROJECT_NAME/$GITHUB_RUN_ID-$(basename "$f")" --input /tmp/envoi.json --silent
+          done
 
       - name: Nettoyage logs temporaires
         if: always()

@@ -13,6 +13,21 @@ from langdetect import detect, DetectorFactory
 
 DetectorFactory.seed = 0
 
+# Langues de Qwen3-TTS proposees par le workflow (l'arabe n'en fait pas partie).
+LANGUES_VOIX = {"fr": "French", "en": "English"}
+# Wan 2.2 exige des multiples de 32, et 4 x n + 1 images.
+TAILLES = {"9:16": (704, 1280), "16:9": (1280, 704)}
+IMAGES = 73
+# Voix habituelle, deja transcrite, quand inputs ne contient aucun audio.
+REGLAGES_VOIX = "pub-avatar-video/reglages.json"
+CONSIGNE_VIDEO = ("Realistic video, slow, smooth and natural motion. {visuel} The face, clothes, logo and bag stay "
+                  "identical and stable. The camera stays perfectly still.")
+
+
+def nom_ressource(valeur: str) -> str:
+    """ressources/homme-face.png -> homme-face.png, cherche dans <projet>/inputs sur MEGA."""
+    return Path(valeur).name
+
 
 def parse_scenario(text: str):
     meta = {}
@@ -31,6 +46,7 @@ def parse_scenario(text: str):
                 "id": m_scene.group(2),
                 "visuel": "",
                 "voix": "",
+                "image": "",
             }
             continue
         if current is None and ":" in line:
@@ -39,7 +55,7 @@ def parse_scenario(text: str):
         elif current is not None and ":" in line:
             k, v = line.split(":", 1)
             key = k.strip().lower()
-            if key in {"visuel", "voix"}:
+            if key in {"visuel", "voix", "image"}:
                 current[key] = v.strip()
     if current:
         scenes.append(current)
@@ -65,13 +81,26 @@ def main():
         print("ERR_NO_SCENES_FOUND", file=sys.stderr)
         sys.exit(1)
 
-    w, h = (1080, 1920) if args.ratio == "9:16" else (1920, 1080)
+    if args.langue not in LANGUES_VOIX:
+        print(f"ERR_LANGUE_VOIX:{args.langue}:non prise en charge par Qwen3-TTS", file=sys.stderr)
+        sys.exit(1)
+    if args.ratio not in TAILLES:
+        print(f"ERR_RATIO:{args.ratio}", file=sys.stderr)
+        sys.exit(1)
+    if len({sc["ordre"] for sc in scenes}) != len(scenes):
+        print("ERR_DUPLICATE_SCENE_NUMBER", file=sys.stderr)
+        sys.exit(1)
+    w, h = TAILLES[args.ratio]
     priv = Path(args.private_dir)
-    scenes_dir = priv / "scenes"
+    scenes_dir = priv / "scenes" / args.project
     briefs_dir = priv / "briefs"
     scenes_dir.mkdir(parents=True, exist_ok=True)
     briefs_dir.mkdir(parents=True, exist_ok=True)
+    # Une scene retiree du scenario ne doit pas rester dans la chaine.
+    for ancien in scenes_dir.glob("*.json"):
+        ancien.unlink()
 
+    references = [nom_ressource(meta[c]) for c in ("avatar", "produit") if meta.get(c)]
     scene_ids = []
     brief_scenes = []
 
@@ -92,25 +121,30 @@ def main():
         seed_hash = int(hashlib.sha256(f"{args.project}:{sid}:{num}".encode()).hexdigest()[:8], 16) % 2147483647
         scene_obj = {
             "ordre": sc["ordre"],
-            "photo": f"images/{sid}-{num}.png",
-            "texte": sc["visuel"],
+            "photo": f"images/{num}-{sid}.png",
+            "visuel": sc["visuel"],
+            "texte": CONSIGNE_VIDEO.format(visuel=sc["visuel"]),
+            "image_fournie": nom_ressource(sc["image"]),
+            "references": references,
             "graine": seed_hash,
             "largeur": w,
             "hauteur": h,
-            "images": 81,
+            "images": IMAGES,
             "images_par_seconde": 24,
         }
-        (scenes_dir / f"{sid}.json").write_text(json.dumps(scene_obj, ensure_ascii=False, indent=2), encoding="utf-8")
-        brief_scenes.append({"id": num, "scene": sid, "type": "phrase", "texte": sc["voix"]})
+        (scenes_dir / f"{num}-{sid}.json").write_text(json.dumps(scene_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+        brief_scenes.append({"numero": num, "scene": f"{num}-{sid}", "texte": sc["voix"]})
         scene_ids.append(f"{num}-{sid}")
 
+    qwen = dict(json.loads((priv / REGLAGES_VOIX).read_text(encoding="utf-8"))["qwen"])
     brief_obj = {
-        "serie": args.project,
-        "langue": args.langue,
-        "qwen": {
-            "extrait": meta.get("voix_ref", "ressources/voix_ref.wav"),
-            "debut_s": 0,
-        },
+        "id": args.project,
+        "langue": LANGUES_VOIX[args.langue],
+        "largeur": w,
+        "hauteur": h,
+        # Audio a cloner, cherche dans <projet>/inputs avec sa transcription (meme nom, en .txt).
+        "voix_ref": nom_ressource(meta.get("voix_ref", "")),
+        "qwen": qwen,
         "scenes": brief_scenes,
     }
     (briefs_dir / f"{args.project}.json").write_text(json.dumps(brief_obj, ensure_ascii=False, indent=2), encoding="utf-8")

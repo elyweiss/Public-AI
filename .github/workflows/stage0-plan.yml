@@ -27,16 +27,16 @@ on:
         default: "sacoche-magnetique-gym"
         type: string
       scenario_path:
-        description: "Chemin du scenario dans Private-Ai"
-        required: true
-        default: "projets/sacoche-magnetique-gym/scenario.md"
+        description: "Chemin du scenario (vide = projets/<projet>/scenario.md)"
+        required: false
+        default: ""
         type: string
       langue:
-        description: "Langue cible (fr, en, ar)"
+        description: "Langue cible (fr, en)"
         required: true
         default: "fr"
         type: choice
-        options: ["fr", "en", "ar"]
+        options: ["fr", "en"]
       aspect_ratio:
         description: "Format cible"
         required: true
@@ -55,12 +55,16 @@ jobs:
       scenes_json: ${{ steps.split.outputs.scenes_json }}
     env:
       PROJECT_NAME: ${{ inputs.project_name }}
-      SCENARIO_PATH: ${{ inputs.scenario_path }}
+      SCENARIO_PATH: ${{ inputs.scenario_path || format('projets/{0}/scenario.md', inputs.project_name) }}
       LANGUE: ${{ inputs.langue }}
       ASPECT_RATIO: ${{ inputs.aspect_ratio }}
       PRIVATE_REPO: elyweiss/Private-Ai
 
     steps:
+      - name: Verifier le nom du projet
+        run: |
+          [[ "$PROJECT_NAME" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::nom de projet invalide (lettres, chiffres, tirets, sans espace)"; exit 1; }
+
       - name: Checkout Public-AI
         uses: actions/checkout@v4
 
