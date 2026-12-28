@@ -83,7 +83,8 @@ jobs:
             [[ "$vus" != *" $n "* ]] || { echo "::error::ordre $n en double"; exit 1; }
             vus="$vus$n "
             [ -f "prive/avatar-ia/$(jq -r .photo "$f")" ] || { echo "::error::photo introuvable pour $s"; exit 1; }
-            liste=$(jq -c --arg s "$s" --arg n "$n" '. + [{scene:$s, num:$n}]' <<<"$liste")
+            reglages=$(jq -c '{ips: (.images_par_seconde | tostring), stabiliser: (.stabiliser != false)}' "$f")
+            liste=$(jq -c --argjson r "$reglages" --arg s "$s" --arg n "$n" '. + [{scene:$s, num:$n} + $r]' <<<"$liste")
           done
           echo "liste=$liste" >> "$GITHUB_OUTPUT"
 
@@ -120,7 +121,8 @@ jobs:
         id: reprise
         run: |
           f="prive/avatar-ia/scenes/$SCENE.json"
-          emp=$( (jq -cS 'del(.stabiliser,.ordre)' "$f"; cat "prive/avatar-ia/$(jq -r .photo "$f")") | sha256sum | cut -c1-16)
+          # Le réglage du mouvement compte : un résultat brut fait avec l'ancien réglage n'est pas repris.
+          emp=$( (jq -cS 'del(.stabiliser,.ordre) + {methode: (.methode // "euler")}' "$f"; cat "prive/avatar-ia/$(jq -r .photo "$f")") | sha256sum | cut -c1-16)
           echo "emp=$emp" >> "$GITHUB_OUTPUT"
           d="prive/scenes-genere/$PROJET/scene-$NUM"
           if [ -f "$d/latent.npy" ] && [ "$(cat "$d/empreinte.txt" 2>/dev/null)" = "$emp" ]; then
@@ -171,13 +173,76 @@ jobs:
             sleep $((essai * 10)); git pull -q --rebase
           done
           echo "::error::envoi impossible"; exit 1
-      - name: Décoder
+      - name: Faire un aperçu
         run: bash avatar-ia/fabriquer-etapes.sh prive/avatar-ia "$SCENE" moteur/sd-cli modeles sortie decoder
       - uses: actions/upload-artifact@v6
         with:
+          name: brut-${{ inputs.projet }}-${{ matrix.item.num }}
+          path: |
+            sortie/latent.npy
+            sortie/${{ matrix.item.scene }}-apercu.mp4
+          retention-days: 7
+          if-no-files-found: error
+
+  final:
+    name: Pleine qualité ${{ matrix.item.num }}
+    needs: [plan, scene]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.scene.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJSON(needs.plan.outputs.liste) }}
+    env:
+      SCENE: ${{ matrix.item.scene }}
+      NUM: ${{ matrix.item.num }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: brut-${{ inputs.projet }}-${{ matrix.item.num }}
+          path: sortie
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Installer le décodeur complet
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install --quiet torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet diffusers==0.35.2 transformers accelerate numpy opencv-python-headless
+      - name: Passer en pleine qualité
+        env:
+          IPS: ${{ matrix.item.ips }}
+          STABILISER: ${{ matrix.item.stabiliser }}
+        run: |
+          python avatar-ia/decoder_complet.py sortie/latent.npy "$IPS" sortie/brut.mkv "sortie/$SCENE-apercu.mp4"
+          # La correction de lumière est faite pour le studio beige : "stabiliser": false la désactive.
+          if [ "$STABILISER" = false ]; then
+            ffmpeg -v error -y -i sortie/brut.mkv -c:v libx264 -crf 16 -preset slow -pix_fmt yuv420p "sortie/$SCENE.mp4"
+          else
+            python -W ignore avatar-ia/stabiliser.py sortie/brut.mkv "sortie/$SCENE.mp4"
+          fi
+      # Lancement d'essai depuis une autre branche : copie privée, pour contrôler le résultat.
+      - name: Garder une copie de contrôle dans le dépôt privé
+        if: github.ref_name != 'main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          FICHIER: sortie/${{ matrix.item.scene }}.mp4
+        run: |
+          jq -n --rawfile c <(base64 -w0 "$FICHIER") --arg b "$GITHUB_REF_NAME" --arg m "Avatar IA : essai $(basename "$FICHIER")" \
+            '{message:$m,branch:$b,content:$c}' > envoi.json
+          for i in 1 2 3 4 5 6; do
+            gh api -X PUT "repos/$DEPOT_PRIVE/contents/avatar-ia/essais/$GITHUB_RUN_ID-$(basename "$FICHIER")" --input envoi.json --silent && break
+            sleep $((i * 7))
+          done
+      - uses: actions/upload-artifact@v6
+        with:
           name: clip-${{ inputs.projet }}-${{ matrix.item.num }}
-          path: sortie/*.mp4
+          path: sortie/${{ matrix.item.scene }}.mp4
           retention-days: 14
+          if-no-files-found: error
       - name: Déposer le clip sur MEGA
         env:
           MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
