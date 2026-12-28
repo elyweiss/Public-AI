@@ -50,10 +50,13 @@ export const ecrireFichier = (env, chemin, texte, message, sha) =>
 /* Un dépôt = un brouillon de release dans le dépôt privé.
    Ses pièces jointes sont le stockage temporaire ; son texte (JSON) est la fiche de suivi. */
 
-const PREFIXE = "depot-";
-const lireFiche = (release) => {
-  if (!release?.draft || !release.tag_name.startsWith(PREFIXE)) return null;
-  try { return { id: release.id, fiche: JSON.parse(release.body), pieces: release.assets }; } catch { return null; }
+export const lireFiche = (release) => {
+  // On ne se fie pas à tag_name : GitHub le remplace par « untagged-… » dès que le brouillon est modifié.
+  if (!release?.draft) return null;
+  try {
+    const fiche = JSON.parse(release.body);
+    return fiche?.version === 1 && fiche.projet && Array.isArray(fiche.fichiers) ? { id: release.id, fiche, pieces: release.assets } : null;
+  } catch { return null; }
 };
 
 export async function lireDepot(env, id) {
@@ -67,7 +70,7 @@ export async function listerDepots(env) {
 
 export async function creerDepot(env, fiche) {
   const r = await github(env, "POST", `/repos/${env.DEPOT_PRIVE}/releases`, {
-    tag_name: `${PREFIXE}${fiche.projet}-${Date.now()}`, name: `Dépôt ${fiche.projet}`, draft: true, body: JSON.stringify(fiche),
+    tag_name: `depot-${fiche.projet}-${Date.now()}`, name: `Dépôt ${fiche.projet}`, draft: true, body: JSON.stringify(fiche),
   });
   return r.id;
 }
