@@ -1,0 +1,144 @@
+name: Avatar IA voix
+
+on:
+  workflow_dispatch:
+    inputs:
+      projet:
+        description: "Nom du projet (minuscules, chiffres, tirets)"
+        required: true
+        default: "entrainement"
+      lot:
+        description: "Phrases par machine"
+        required: true
+        default: "4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avatar-ia-voix-${{ inputs.projet }}
+  cancel-in-progress: false
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  PROJET: ${{ inputs.projet }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      lots: ${{ steps.p.outputs.lots }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+          sparse-checkout: |
+            /avatar-ia/voix/
+          sparse-checkout-cone-mode: false
+      - id: p
+        env:
+          LOT: ${{ inputs.lot }}
+        run: |
+          [[ "$PROJET" =~ ^[a-z0-9-]+$ ]] || { echo "::error::nom de projet invalide"; exit 1; }
+          [[ "$LOT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          n=$(jq length "prive/avatar-ia/voix/$PROJET.json")
+          echo "lots=$(seq 0 "$LOT" $((n - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  lot:
+    name: Voix, lot ${{ matrix.debut }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        debut: ${{ fromJSON(needs.plan.outputs.lots) }}
+    env:
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+      DEBUT: ${{ matrix.debut }}
+      LOT: ${{ inputs.lot }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+          sparse-checkout: |
+            /avatar-ia/voix/
+            /pub-avatar-video/reglages.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Récupérer l'extrait de voix sur MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          curl -fsSL --retry 4 https://rclone.org/install.sh | sudo bash >/dev/null
+          RCLONE_CONFIG_MEGA_PASS=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
+          export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
+          rclone copyto "mega:$(jq -r .qwen.extrait prive/pub-avatar-video/reglages.json)" "$RUNNER_TEMP/extrait.wav" --retries 6
+      - name: Installer Qwen3-TTS
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg sox libsox-fmt-all >/dev/null
+          pip install --quiet torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet qwen-tts soundfile==0.14.0 numpy
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.HF_HOME }}
+          key: qwen3-tts-avatar-${{ runner.os }}
+      - name: Dire les phrases
+        run: python avatar-ia/voix_lot.py "prive/avatar-ia/voix/$PROJET.json" prive/pub-avatar-video/reglages.json "$RUNNER_TEMP/extrait.wav" lot "$DEBUT" "$LOT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: voix-${{ matrix.debut }}
+          path: lot
+          retention-days: 1
+          if-no-files-found: error
+
+  assembler:
+    needs: lot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: voix-*
+          path: lot
+          merge-multiple: true
+      - run: |
+          pip install --quiet --break-system-packages numpy soundfile
+          python3 avatar-ia/voix_assembler.py lot voix.wav voix.json
+      - name: Ranger la voix (dépôt privé)
+        env:
+          JETON: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          BRANCHE: ${{ github.ref_name }}
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse -b "$BRANCHE" \
+            "https://x-access-token:$JETON@github.com/$DEPOT_PRIVE.git" depot
+          cd depot
+          d="scenes-genere/$PROJET/voix"
+          git sparse-checkout set "$d"
+          mkdir -p "$d"
+          cp ../voix.wav ../voix.json "$d/"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add "$d"
+          git diff --cached --quiet && exit 0
+          git commit -qm "Voix $PROJET"
+          for essai in 1 2 3 4 5; do
+            git push -q && exit 0
+            sleep $((essai * 10)); git pull -q --rebase
+          done
+          echo "::error::envoi impossible"; exit 1

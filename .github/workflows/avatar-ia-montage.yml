@@ -1,0 +1,71 @@
+name: Avatar IA montage
+
+on:
+  workflow_dispatch:
+    inputs:
+      projet:
+        description: "Nom du projet (minuscules, chiffres, tirets)"
+        required: true
+        default: "entrainement"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avatar-ia-montage-${{ inputs.projet }}
+  cancel-in-progress: false
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  PROJET: ${{ inputs.projet }}
+
+jobs:
+  montage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+          sparse-checkout: |
+            /scenes-genere/${{ inputs.projet }}/voix/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Récupérer les clips sur MEGA
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          [[ "$PROJET" =~ ^[a-z0-9-]+$ ]] || { echo "::error::nom de projet invalide"; exit 1; }
+          curl -fsSL --retry 4 https://rclone.org/install.sh | sudo bash >/dev/null
+          RCLONE_CONFIG_MEGA_PASS=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
+          export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
+          rclone copy "mega:videos/avatar-ia/$PROJET" clips --max-depth 1 --include "scene-*.mp4" --retries 6
+      - name: Installer Remotion
+        working-directory: avatar-ia/montage
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          npm install --no-audit --no-fund
+          npx remotion browser ensure --chrome-mode=headless-shell
+      - name: Préparer et rendre
+        run: |
+          bash avatar-ia/montage/preparer.sh clips "prive/scenes-genere/$PROJET/voix"
+          cd avatar-ia/montage
+          npx remotion render src/index.ts Montage "$GITHUB_WORKSPACE/final.mp4" --props=props.json --log=error
+      - name: Déposer la vidéo finale sur MEGA uniquement
+        env:
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: |
+          RCLONE_CONFIG_MEGA_PASS=$(rclone obscure "$MEGA_PASSWORD")
+          echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
+          export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
+          rclone copyto final.mp4 "mega:videos/avatar-ia/$PROJET/final/${PROJET}_$(date -u +%Y%m%d-%H%M%S).mp4" --retries 6 --retries-sleep 20s
