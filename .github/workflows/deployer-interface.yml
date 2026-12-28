@@ -1,0 +1,56 @@
+name: Déployer l'interface
+
+# Met en ligne la page de lancement sur Cloudflare Workers.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deployer-interface
+
+jobs:
+  deployer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: interface
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      JETON_GITHUB: ${{ secrets.AI_WORKFLOW_TOKEN }}
+      MOT_DE_PASSE: ${{ secrets.INTERFACE_MOT_DE_PASSE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier les secrets
+        run: |
+          for nom in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN JETON_GITHUB; do
+            [ -n "${!nom}" ] || { echo "::error::secret manquant pour $nom (voir interface/LISEZ-MOI.md)"; exit 1; }
+          done
+          [ "${#MOT_DE_PASSE}" -ge 12 ] || { echo "::error::le secret INTERFACE_MOT_DE_PASSE doit avoir au moins 12 caractères"; exit 1; }
+
+      - name: Vérifier que le jeton GitHub peut lancer un workflow
+        env:
+          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/importer-projet.yml/dispatches" \
+            -f ref="$GITHUB_REF_NAME" -f 'inputs[projet]=test-des-droits' -f 'inputs[depot]=0' --silent \
+            || { echo "::error::AI_WORKFLOW_TOKEN doit aussi avoir accès à Public-AI, avec la permission Actions : Read and write"; exit 1; }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Installer et tester
+        run: npm ci --no-audit --no-fund && npm test
+
+      - name: Mettre en ligne
+        run: |
+          secrets="$RUNNER_TEMP/secrets.json"
+          trap 'rm -f "$secrets"' EXIT
+          jq -n '{MOT_DE_PASSE: env.MOT_DE_PASSE, JETON_GITHUB: env.JETON_GITHUB}' > "$secrets"
+          npx wrangler deploy --secrets-file "$secrets" \
+            || { echo "::error::Cloudflare a refusé : CF_API_TOKEN doit avoir la permission Workers Scripts : Edit"; exit 1; }
