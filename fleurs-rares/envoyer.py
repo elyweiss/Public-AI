@@ -5,7 +5,7 @@ dont l'heure tombe dans les 14 prochaines heures. Buffer n'accepte que 10 public
 programmées à la fois dans l'offre gratuite : la file se vide donc en plusieurs passages.
 --video <texte> : publie tout de suite la vidéo la plus récente dont le nom contient ce texte,
 avec une musique neuve.
---verifier : contrôle seulement la clé et la chaîne TikTok, sans rien envoyer.
+--verifier : contrôle la clé, la chaîne TikTok et les dernières publications, sans rien envoyer.
 
 Les journaux d'un dépôt public sont lisibles par tous : ni nom de compte, ni identifiant affiché.
 """
@@ -164,6 +164,21 @@ def suivre(identifiant):
     print(f"::warning::publication encore en cours ({etat}), à suivre dans Buffer")
 
 
+def bilan(chaine, organisation):
+    """Affiche l'état des publications des dernières 24 heures : un refus de TikTok se voit dans le journal."""
+    q = """query($i: PostsInput!) { posts(first: 30, input: $i) {
+      edges { node { status dueAt sentAt error { message } } } } }"""
+    noeuds = graphql(q, i={"organizationId": organisation, "sort": [{"field": "dueAt", "direction": "desc"}], "filter": {"channelIds": [chaine]}})["posts"]["edges"]
+    hier = datetime.now(timezone.utc) - timedelta(days=1)
+    for post in sorted((n["node"] for n in noeuds if n["node"]["dueAt"]), key=lambda p: p["dueAt"]):
+        quand = datetime.fromisoformat(post["dueAt"].replace("Z", "+00:00"))
+        if quand < hier:
+            continue
+        print(f"Publication du {quand:%d/%m à %H:%M} GMT : {post['status']}")
+        if post["status"] == "error":
+            print(f"::warning::TikTok a refusé la publication de {quand:%H:%M} GMT : {((post['error'] or {}).get('message') or '?')[:200]}")
+
+
 def rclone(*arguments):
     r = subprocess.run(["rclone", *arguments], capture_output=True, text=True)
     if r.returncode:
@@ -183,7 +198,8 @@ def main():
     a = ap.parse_args()
     maintenant = datetime.now(timezone.utc)
     if a.verifier:
-        chaine_tiktok()
+        organisation, chaine = chaine_tiktok()
+        bilan(chaine, organisation)
         return
 
     if a.video:
