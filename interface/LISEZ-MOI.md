@@ -24,6 +24,10 @@ Si une étape échoue, la suite n'est pas lancée et la page dit laquelle.
 
 Relancer ce workflow après un changement de mot de passe, de jeton ou de code. Changer le mot de passe déconnecte tout le monde.
 
+### Sans le workflow de mise en ligne
+
+`node outils/fichier-unique.mjs worker.js` fabrique un seul fichier à coller dans l'éditeur Cloudflare (Workers & Pages, Create Worker, Edit code). Les étapes 2 et 3 sont alors inutiles : ajouter dans Settings, Variables and Secrets, deux secrets `JETON_GITHUB` (la valeur de `AI_WORKFLOW_TOKEN`) et `MOT_DE_PASSE`. Recoller le fichier après chaque changement de code.
+
 ## Limites
 
 - 95 Mo par fichier, 40 fichiers par projet.
