@@ -134,6 +134,7 @@ def main():
                 roles = "".join(ROLES[role].format(n=n) for n, (role, _) in enumerate(sources, 1))
                 prompt = (f"{roles}Create one realistic photograph, the first moment of this scene: {s['visuel']} "
                           "The place comes from the scene, never from the plain background of the reference images. "
+                          "There is exactly one bag in the whole picture. The man always wears his glasses. "
                           "Correct human anatomy, two arms, two hands. One single full-frame photo, no collage, no caption.")
                 im, origine = generer(compte, jeton, prompt, photos, *taille, s["graine"]), "generee"
             ImageOps.fit(im, taille, Image.LANCZOS).save(sortie / Path(s["photo"]).name)
