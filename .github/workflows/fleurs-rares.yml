@@ -6,7 +6,7 @@ name: Vidéos fleurs rares
 
 on:
   schedule:
-    # Chaque jour à 0 h GMT, du 27 décembre au 2 janvier : 100 vidéos en tout, publiées sur TikTok
+    # Chaque jour à 0 h GMT, du 29 décembre au 4 janvier : 100 vidéos en tout, publiées sur TikTok
     # toutes les 1 h 40 min 48 s. En dehors de cette semaine, le lancement s'arrête aussitôt.
     - cron: "0 0 * * *"
   workflow_dispatch:
