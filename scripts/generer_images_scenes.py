@@ -36,10 +36,11 @@ ROLES = {
 # car FLUX.2 suit mal les interdictions (dire "no strap" fait souvent apparaitre une sangle).
 POSES = {
     "portee": "The bag hangs from its own strap, worn across his body, and rests against his hip. ",
-    "aimantee": "The bag is held by strong magnets hidden in its back panel. Its flat back is pressed flush against the "
-                "front face of a wide, flat, square steel post of the machine, at chest height, touching the metal over "
-                "its whole height with a thin contact shadow along the edge. The bag stands upright and compact, in its "
-                "normal shape. Its shoulder strap is loose and slack, drooping in a soft curve below the bag. ",
+    "aimantee": "The bag sticks to the machine like a magnet on a fridge door: strong magnets in its back panel hold its "
+                "whole flat back flush against the front face of a wide, flat, square steel post, at chest height, with "
+                "a thin contact shadow along the edge. Above the bag, the steel post is completely bare and smooth. "
+                "The shoulder strap falls downward from the two side rings of the bag and forms a loose, slack U-shaped "
+                "loop hanging below the bag. The bag stands upright and compact, in its normal shape. ",
 }
 
 
