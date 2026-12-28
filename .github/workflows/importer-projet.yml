@@ -1,0 +1,47 @@
+name: Importer un projet et lancer la chaîne
+
+# Lancé par l'interface (dossier interface/). Copie les fichiers déposés vers MEGA,
+# les vérifie, puis lance Supervisor à partir du stage 0.
+run-name: Importer ${{ inputs.projet }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      projet:
+        description: "Nom du projet"
+        required: true
+        type: string
+      depot:
+        description: "Numéro du dépôt (0 = simple test des droits, ne fait rien)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: write # pour lancer Supervisor
+
+concurrency:
+  group: importer-${{ inputs.projet }}
+
+jobs:
+  importer:
+    if: inputs.depot != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Connexion MEGA
+        uses: ./.github/actions/mega
+        with:
+          email: ${{ secrets.MEGA_EMAIL }}
+          password: ${{ secrets.MEGA_PASSWORD }}
+
+      - name: Copier vers MEGA, vérifier, lancer Supervisor
+        env:
+          PROJET: ${{ inputs.projet }}
+          DEPOT: ${{ inputs.depot }}
+          DEPOT_PRIVE: elyweiss/Private-Ai
+          JETON_PRIVE: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          JETON_ACTIONS: ${{ github.token }}
+        run: python3 scripts/importer_projet.py

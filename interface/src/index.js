@@ -1,0 +1,188 @@
+// Serveur de l'interface : connexion, dépôt des fichiers, lancement et suivi.
+import { TAILLE_MAX, verifierDepot, erreurNom } from "../public/regles.js";
+import * as gh from "./github.js";
+import { resumer } from "./suivi.js";
+
+const DUREE_SESSION = 30 * 24 * 3600;
+const COOKIE = "__Host-session";
+const encodeur = new TextEncoder();
+
+class Refus extends Error {
+  constructor(statut, message, plus = {}) { super(message); this.statut = statut; this.plus = plus; }
+}
+
+const json = (donnees, statut = 200, entetes = {}) =>
+  new Response(JSON.stringify(donnees), { status: statut, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...entetes } });
+
+/* Connexion : un mot de passe, puis un cookie signé. Changer le mot de passe ferme toutes les sessions. */
+
+async function cle(env) {
+  const graine = await crypto.subtle.digest("SHA-256", encodeur.encode(`session:${env.MOT_DE_PASSE}`));
+  return crypto.subtle.importKey("raw", graine, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+}
+const hex = (tampon) => [...new Uint8Array(tampon)].map((o) => o.toString(16).padStart(2, "0")).join("");
+
+async function creerCookie(env) {
+  const fin = Math.floor(Date.now() / 1000) + DUREE_SESSION;
+  const signature = hex(await crypto.subtle.sign("HMAC", await cle(env), encodeur.encode(String(fin))));
+  return `${COOKIE}=${fin}.${signature}; Path=/; Max-Age=${DUREE_SESSION}; HttpOnly; Secure; SameSite=Strict`;
+}
+
+async function connecte(requete, env) {
+  const m = (requete.headers.get("Cookie") || "").match(/(?:^|;\s*)__Host-session=(\d+)\.([0-9a-f]{64})(?:;|$)/);
+  if (!m || Number(m[1]) < Date.now() / 1000) return false;
+  const signature = Uint8Array.from(m[2].match(/../g), (h) => parseInt(h, 16));
+  return crypto.subtle.verify("HMAC", await cle(env), signature, encodeur.encode(m[1]));
+}
+
+async function connexion(requete, env) {
+  const { success } = await env.LIMITE_CONNEXION.limit({ key: requete.headers.get("CF-Connecting-IP") || "local" });
+  if (!success) throw new Refus(429, "Trop d'essais. Attendez une minute.");
+  const { motDePasse } = await requete.json();
+  const [a, b] = await Promise.all([motDePasse, env.MOT_DE_PASSE].map((t) => crypto.subtle.digest("SHA-256", encodeur.encode(String(t)))));
+  if (!crypto.subtle.timingSafeEqual(a, b)) throw new Refus(401, "Mot de passe incorrect.");
+  return json({ ok: true }, 200, { "Set-Cookie": await creerCookie(env) });
+}
+
+/* Dépôts */
+
+const cheminScenario = (projet) => `projets/${projet}/scenario.md`;
+const memeTexte = (a, b) => a.replace(/\r\n/g, "\n").trim() === b.replace(/\r\n/g, "\n").trim();
+
+async function exiger(env, id) {
+  const depot = await gh.lireDepot(env, id);
+  if (!depot) throw new Refus(404, "Ce dépôt n'existe plus.");
+  return depot;
+}
+
+async function verifierNom(env, projet) {
+  const erreur = erreurNom(projet);
+  if (erreur) throw new Refus(400, erreur);
+  return json({ existe: Boolean(await gh.lireFichier(env, cheminScenario(projet))) });
+}
+
+async function creer(requete, env) {
+  const { projet, texte, langue, format, fichiers, remplacer } = await requete.json();
+  const erreurs = verifierDepot({ projet, texte, langue, format, fichiers });
+  if (erreurs.length) throw new Refus(400, erreurs[0], { erreurs });
+  const present = await gh.lireFichier(env, cheminScenario(projet));
+  if (present && !remplacer && !memeTexte(present.texte, texte)) {
+    throw new Refus(409, `Le projet ${projet} existe déjà avec un autre scénario.`, { existe: true });
+  }
+  const fiche = {
+    version: 1, projet, langue, format, remplacer: Boolean(remplacer), cree: new Date().toISOString(), scenario: false,
+    fichiers: fichiers.map((f, i) => ({ piece: String(i + 1).padStart(3, "0"), nom: f.nom, taille: f.taille })),
+  };
+  return json({ id: await gh.creerDepot(env, fiche), fiche });
+}
+
+async function recevoir(requete, env, id, piece) {
+  const { fiche, pieces } = await exiger(env, id);
+  const attendu = fiche.fichiers.find((f) => f.piece === piece);
+  if (!attendu || fiche.copie) throw new Refus(400, "Ce fichier n'est pas attendu.");
+  const taille = Number(requete.headers.get("Content-Length"));
+  if (taille !== attendu.taille || taille > TAILLE_MAX) throw new Refus(400, `${attendu.nom} : taille inattendue.`);
+  const ancienne = pieces.find((p) => p.name === piece);
+  if (ancienne?.state === "uploaded" && ancienne.size === taille) { await requete.body?.cancel(); return json({ ok: true }); }
+  if (ancienne) await gh.supprimerPiece(env, ancienne.id);
+  const recue = await gh.envoyerPiece(env, id, piece, requete.body, taille);
+  if (recue.size !== taille) throw new Refus(502, `${attendu.nom} est arrivé incomplet.`);
+  return json({ ok: true });
+}
+
+async function lancer(requete, env, id) {
+  const { fiche, pieces } = await exiger(env, id);
+  if (fiche.superviseur) throw new Refus(409, "Ce projet est déjà lancé.");
+  if (fiche.copie) {
+    const copie = await gh.lireExecution(env, fiche.copie);
+    if (copie && copie.status !== "completed") throw new Refus(409, "La copie vers MEGA est déjà en cours.");
+  }
+  for (const f of fiche.fichiers) {
+    const p = pieces.find((x) => x.name === f.piece);
+    if (p?.state !== "uploaded" || p.size !== f.taille) throw new Refus(409, `${f.nom} n'est pas arrivé en entier. Renvoyez-le.`);
+  }
+
+  if (!fiche.scenario) {
+    const { texte } = await requete.json();
+    const erreurs = verifierDepot({ ...fiche, texte });
+    if (erreurs.length) throw new Refus(400, erreurs[0], { erreurs });
+    const chemin = cheminScenario(fiche.projet);
+    const present = await gh.lireFichier(env, chemin);
+    if (present && !memeTexte(present.texte, texte)) {
+      if (!fiche.remplacer) throw new Refus(409, `Le projet ${fiche.projet} existe déjà avec un autre scénario.`, { existe: true });
+      await gh.ecrireFichier(env, chemin, texte, `Remplace le scénario ${fiche.projet}`, present.sha);
+    } else if (!present) {
+      await gh.ecrireFichier(env, chemin, texte, `Ajoute le scénario ${fiche.projet}`);
+    }
+    fiche.scenario = true;
+    await gh.ecrireFiche(env, id, fiche);
+  }
+
+  delete fiche.erreur;
+  fiche.copie = await gh.lancerWorkflow(env, "importer-projet.yml", { projet: fiche.projet, depot: String(id) });
+  if (!fiche.copie) throw new Refus(502, "GitHub n'a pas confirmé le lancement. Regardez l'onglet Actions avant de recommencer.");
+  await gh.ecrireFiche(env, id, fiche);
+  return json({ ok: true });
+}
+
+async function suivre(env, id) {
+  const { fiche } = await exiger(env, id);
+  const [copie, superviseur, taches] = await Promise.all([
+    fiche.copie && !fiche.superviseur ? gh.lireExecution(env, fiche.copie) : null,
+    fiche.superviseur ? gh.lireExecution(env, fiche.superviseur) : null,
+    fiche.superviseur ? gh.lireTaches(env, fiche.superviseur) : [],
+  ]);
+  return json({ id, projet: fiche.projet, langue: fiche.langue, format: fiche.format, ...resumer(fiche, copie, superviseur, taches) });
+}
+
+async function lister(env) {
+  const depots = await gh.listerDepots(env);
+  return json(depots.map(({ id, fiche }) => ({ id, projet: fiche.projet, cree: fiche.cree, lance: Boolean(fiche.superviseur), envoye: Boolean(fiche.copie) })));
+}
+
+async function supprimer(env, id) {
+  const { fiche } = await exiger(env, id);
+  if (fiche.superviseur) throw new Refus(409, "Ce projet est lancé : son suivi est conservé.");
+  if (fiche.copie && (await gh.lireExecution(env, fiche.copie))?.status !== "completed") throw new Refus(409, "La copie vers MEGA est en cours.");
+  await gh.supprimerDepot(env, id);
+  return json({ ok: true });
+}
+
+async function api(requete, env, url) {
+  if (!env.JETON_GITHUB || (env.MOT_DE_PASSE || "").length < 12) {
+    throw new Refus(503, "Interface non configurée : il manque le jeton GitHub, ou un mot de passe d'au moins 12 caractères.");
+  }
+  const m = requete.method, chemin = url.pathname.slice(4);
+  if (m !== "GET" && requete.headers.get("Origin") !== url.origin) throw new Refus(403, "Requête refusée.");
+  if (m === "POST" && chemin === "/connexion") return connexion(requete, env);
+  if (!(await connecte(requete, env))) throw new Refus(401, "Connectez-vous.");
+
+  if (m === "GET" && chemin === "/depots") return lister(env);
+  if (m === "POST" && chemin === "/depots") return creer(requete, env);
+  let r = chemin.match(/^\/projets\/([^/]{1,80})$/);
+  if (r && m === "GET") return verifierNom(env, decodeURIComponent(r[1]));
+  r = chemin.match(/^\/depots\/(\d{1,15})(?:\/(lancer|fichiers\/(\d{3})))?$/);
+  if (r) {
+    const id = Number(r[1]);
+    if (!r[2] && m === "GET") return suivre(env, id);
+    if (!r[2] && m === "DELETE") return supprimer(env, id);
+    if (r[2] === "lancer" && m === "POST") return lancer(requete, env, id);
+    if (r[3] && m === "PUT") return recevoir(requete, env, id, r[3]);
+  }
+  throw new Refus(404, "Adresse inconnue.");
+}
+
+export default {
+  async fetch(requete, env) {
+    const url = new URL(requete.url);
+    if (!url.pathname.startsWith("/api/")) return env.PAGE.fetch(requete);
+    try {
+      return await api(requete, env, url);
+    } catch (e) {
+      if (e instanceof Refus) return json({ erreur: e.message, ...e.plus }, e.statut);
+      if (e instanceof gh.ErreurGitHub) return json({ erreur: e.message }, 502);
+      console.log("erreur", e?.name);
+      return json({ erreur: "Erreur inattendue. Réessayez." }, 500);
+    }
+  },
+};
