@@ -1,11 +1,11 @@
 """Envoie les vidéos à Buffer, qui les publie sur TikTok.
 
-Sans argument : envoie les vidéos de la file d'attente (MEGA, videos/fleurs-rares/a-publier/)
-dont l'heure tombe dans les 14 prochaines heures. Buffer n'accepte que 10 publications
-programmées à la fois dans l'offre gratuite : la file se vide donc en plusieurs passages.
+Sans argument : remplit les prochaines places libres du calendrier, une toutes les 1 h 40 min 48 s,
+avec la file d'attente (MEGA, videos/fleurs-rares/a-publier/). Les vidéos de a-publier/priorite/
+passent d'abord, puis les autres dans l'ordre de leur nom.
 --video <texte> : publie tout de suite la vidéo la plus récente dont le nom contient ce texte,
 avec une musique neuve.
---verifier : contrôle seulement la clé et la chaîne TikTok, sans rien envoyer.
+--verifier : contrôle la clé, la chaîne TikTok et les dernières publications, sans rien envoyer.
 
 Les journaux d'un dépôt public sont lisibles par tous : ni nom de compte, ni identifiant affiché.
 """
@@ -28,11 +28,10 @@ ICI = Path(__file__).parent
 API = os.environ.get("BUFFER_API", "https://api.buffer.com")
 DEPOT = os.environ.get("BUFFER_DEPOT", "https://uploads.buffer.com/uploads")
 VIDEOS = "mega:videos/fleurs-rares"
-FENETRE = timedelta(hours=14)
-# La semaine a commencé plus tôt que prévu : chaque vidéo part 24 h 35 avant l'heure de son nom.
-# Les noms ne changent pas, car regie.py s'en sert pour ne pas refaire une vidéo.
-AVANCE = timedelta(hours=24, minutes=35)
-ECART = timedelta(days=7) / 100
+# Le calendrier : première place, puis une place tous les ECART.
+PREMIERE, ECART = datetime(2026, 12, 28, 19, 5, tzinfo=timezone.utc), timedelta(days=7) / 100
+# Peu d'avance dans Buffer : une vidéo prioritaire n'attend que les deux ou trois déjà programmées.
+FENETRE = timedelta(hours=5)
 MORCEAU = 90 * 1024 * 1024  # Buffer refuse plus de 100 Mo par requête.
 
 
@@ -119,13 +118,14 @@ def programmer(fichier, nom, quand, chaine, organisation, mode):
     """Choisit la miniature, écrit la description en anglais et programme la publication."""
     textes = json.loads((ICI / "legendes.json").read_text(encoding="utf-8"))
     mots = nom.split("_")
-    genre = "nature" if any(k in mots for k in textes["nature"]) else "fleurs"
+    genre = next((g for g in ("fetes", "nature") if any(k in mots for k in textes[g])), "fleurs")
     sujet = next((v for k, v in textes[genre].items() if k in mots), "Rare Flower")
     couleur = next((v for k, v in textes["couleurs"].items() if k in mots), "")
     titre = f"{couleur} {sujet}".strip()
     # Le nom porte la date et l'heure : le tirage change d'une vidéo à l'autre.
     hasard = random.Random(nom)
-    texte = hasard.choice(textes["textes"]).format(nom=titre) + "\n\n" + hasard.choice(textes["hashtags"]) + " " + textes["cinquième hashtag"][genre]
+    texte = hasard.choice(textes["textes fetes" if genre == "fetes" else "textes"]).format(nom=titre) + "\n\n"
+    texte += textes["hashtags fetes"] if genre == "fetes" else hasard.choice(textes["hashtags"]) + " " + textes["cinquième hashtag"][genre]
     r = subprocess.run(["bash", str(ICI / "miniature.sh"), str(fichier)], capture_output=True, text=True)
     if r.returncode:
         arret(f"miniature non choisie : {r.stderr[-300:]}")
@@ -164,6 +164,25 @@ def suivre(identifiant):
     print(f"::warning::publication encore en cours ({etat}), à suivre dans Buffer")
 
 
+def publications(chaine, organisation):
+    """Les publications récentes et à venir dans Buffer, de la plus ancienne à la plus tardive."""
+    q = """query($i: PostsInput!) { posts(first: 40, input: $i) {
+      edges { node { status dueAt error { message } } } } }"""
+    noeuds = graphql(q, i={"organizationId": organisation, "sort": [{"field": "dueAt", "direction": "desc"}], "filter": {"channelIds": [chaine]}})["posts"]["edges"]
+    return sorted(((datetime.fromisoformat(n["node"]["dueAt"].replace("Z", "+00:00")), n["node"]) for n in noeuds if n["node"]["dueAt"]), key=lambda x: x[0])
+
+
+def bilan(posts):
+    """Affiche l'état des publications des dernières 24 heures : un refus de TikTok se voit dans le journal."""
+    hier = datetime.now(timezone.utc) - timedelta(days=1)
+    for quand, post in posts:
+        if quand < hier:
+            continue
+        print(f"Publication du {quand:%d/%m à %H:%M} GMT : {post['status']}")
+        if post["status"] == "error":
+            print(f"::warning::TikTok a refusé la publication de {quand:%H:%M} GMT : {((post['error'] or {}).get('message') or '?')[:200]}")
+
+
 def rclone(*arguments):
     r = subprocess.run(["rclone", *arguments], capture_output=True, text=True)
     if r.returncode:
@@ -183,7 +202,8 @@ def main():
     a = ap.parse_args()
     maintenant = datetime.now(timezone.utc)
     if a.verifier:
-        chaine_tiktok()
+        organisation, chaine = chaine_tiktok()
+        bilan(publications(chaine, organisation))
         return
 
     if a.video:
@@ -202,30 +222,24 @@ def main():
             suivre(poste)
         return
 
-    # Nom dans la file : heure de publication, puis nom de la vidéo.
-    rclone("mkdir", f"{VIDEOS}/a-publier")
-    dues = []
-    for nom in lister(f"{VIDEOS}/a-publier"):
-        m = re.match(r"(\d{8}T\d{4})_", nom)
-        heure = m and datetime.strptime(m[1], "%Y%m%dT%H%M").replace(tzinfo=timezone.utc) - AVANCE
-        if heure and heure < maintenant + FENETRE:
-            dues.append((heure, nom))
-    print(f"{len(dues)} vidéo(s) à envoyer à Buffer")
-    if not dues:
+    rclone("mkdir", f"{VIDEOS}/a-publier/priorite")
+    file = [f"priorite/{n}" for n in lister(f"{VIDEOS}/a-publier/priorite")] + lister(f"{VIDEOS}/a-publier")
+    print(f"{len(file)} vidéo(s) en attente")
+    if not file:
         return
     organisation, chaine = chaine_tiktok()
-    pris = set()
-    for heure, nom in dues:
-        # Une vidéo en retard se glisse à mi-chemin entre deux autres, pour ne pas publier deux fois de suite.
-        quand = heure
-        if quand < datetime.now(timezone.utc) + timedelta(minutes=5):
-            quand += ECART / 2
-            while quand < datetime.now(timezone.utc) + timedelta(minutes=5) or quand in pris:
-                quand += ECART
-        pris.add(quand)
-        rclone("copyto", f"{VIDEOS}/a-publier/{nom}", "publier.mp4")
-        programmer(Path("publier.mp4"), nom, quand, chaine, organisation, a.mode)
-        rclone("moveto", f"{VIDEOS}/a-publier/{nom}", f"{VIDEOS}/publiees/{nom}")
+    posts = publications(chaine, organisation)
+    bilan(posts)
+    # Une place est prise si Buffer a déjà une publication à moins d'une demi-place d'elle.
+    prises = [quand for quand, _ in posts]
+    place = PREMIERE
+    while file and place < datetime.now(timezone.utc) + FENETRE:
+        if place > datetime.now(timezone.utc) + timedelta(minutes=5) and all(abs(place - p) >= ECART / 2 for p in prises):
+            nom = file.pop(0)
+            rclone("copyto", f"{VIDEOS}/a-publier/{nom}", "publier.mp4")
+            programmer(Path("publier.mp4"), nom.split("/")[-1], place, chaine, organisation, a.mode)
+            rclone("moveto", f"{VIDEOS}/a-publier/{nom}", f"{VIDEOS}/publiees/{nom.split('/')[-1]}")
+        place += ECART
 
 
 if __name__ == "__main__":

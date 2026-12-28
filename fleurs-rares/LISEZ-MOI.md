@@ -16,7 +16,11 @@ Les vidéos arrivent sur MEGA dans `videos/fleurs-rares/`.
 
 ## Publication sur TikTok
 
-La semaine du 29 décembre 2026 compte 100 vidéos 4K, une toutes les 1 h 40 min 48 s, du 28 décembre à 19 h GMT au 4 janvier (24 h 35 avant l'heure écrite dans le nom, voir `AVANCE` dans `envoyer.py`). « Vidéos fleurs rares », lancé avec le choix `semaine`, les fabrique toutes dans une matrice, trois vidéos à la fois sur six machines chacune, et les range sur MEGA dans `videos/fleurs-rares/a-publier/`, avec leur heure de publication devant le nom. « Publier fleurs rares sur TikTok » les envoie à Buffer, puis les déplace dans `publiees/`. Buffer gratuit n'accepte que 10 publications programmées à la fois : l'envoi passe donc chaque heure et ne prend que les 14 heures suivantes. Relancer `semaine` ne refait que les vidéos manquantes.
+La semaine compte 100 vidéos 4K. « Vidéos fleurs rares », lancé avec le choix `semaine`, les fabrique toutes dans une matrice, trois vidéos à la fois sur six machines chacune, et les range sur MEGA dans `videos/fleurs-rares/a-publier/`. Relancer `semaine` ne refait que les vidéos manquantes.
+
+Le choix `fetes` fabrique dix vidéos du Nouvel An 2027 (`nouvel_an.py` : feux d'artifice, chiffres, lanternes) et les range dans `a-publier/priorite/`.
+
+« Publier fleurs rares sur TikTok » passe chaque heure. Une place s'ouvre toutes les 1 h 40 min 48 s depuis le 28 décembre à 19 h 05 GMT : les vidéos de `priorite/` prennent les premières places libres, puis les autres suivent dans l'ordre de leur nom. Une vidéo envoyée à Buffer passe dans `publiees/`. La date écrite dans le nom sert seulement à les ranger.
 
 Le programme est écrit dans `regie.py` : première publication, nombre de vidéos, couleurs de chaque décor. Deux vidéos de suite n'ont jamais le même style.
 
@@ -29,6 +33,7 @@ Le programme est écrit dans `regie.py` : première publication, nombre de vidé
 |---|---|
 | `fleurs.py` | modèles 3D des fleurs |
 | `nature.py` | décors de nature |
+| `nouvel_an.py` | décors du Nouvel An |
 | `regie.py` | programme de la semaine, partage entre les machines |
 | `scene.py` | champ, vent, pétales, lumière, caméra (Blender Cycles) |
 | `couleurs.py` | couleurs, halo et grain |
