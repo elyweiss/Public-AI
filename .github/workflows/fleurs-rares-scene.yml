@@ -102,5 +102,6 @@ jobs:
           rclone copyto final.mp4 "mega:$cible"
           rclone lsf "mega:$cible" >/dev/null
           echo "Vidéo déposée : $cible" | tee -a "$GITHUB_STEP_SUMMARY"
-          # Les morceaux de cette couleur ne servent plus.
-          rclone purge "mega:$EN_COURS/$DOSSIER/$COULEUR" || echo "::warning::morceaux non effacés sur MEGA"
+          # Les morceaux de cette couleur ne servent plus. Sans la corbeille de MEGA, qui compte dans l'espace utilisé.
+          du -sh parties
+          rclone purge --mega-hard-delete "mega:$EN_COURS/$DOSSIER/$COULEUR" || echo "::warning::morceaux non effacés sur MEGA"
