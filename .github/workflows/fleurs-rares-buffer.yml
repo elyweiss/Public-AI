@@ -11,13 +11,13 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "verifier : contrôle la clé Buffer. file : envoie la file d'attente. video : publie tout de suite une vidéo"
+        description: "verifier : contrôle la clé Buffer. file : envoie la file d'attente. video : publie tout de suite une vidéo. remettre : replace en tête de file une vidéo refusée"
         required: true
         default: verifier
         type: choice
-        options: [verifier, file, video]
+        options: [verifier, file, video, remettre]
       video:
-        description: "Pour « video » : un morceau du nom, par exemple pavot-bleu_galaxie (la plus récente est choisie)"
+        description: "Pour « video » : un morceau du nom, par exemple pavot-bleu_galaxie (la plus récente est choisie). Pour « remettre » : un ou plusieurs morceaux, séparés par des virgules"
         type: string
       mode:
         description: "automatique, ou notification sur le téléphone pour ajouter un son TikTok soi-même"
@@ -61,6 +61,11 @@ jobs:
       - name: Envoyer la file d'attente
         if: env.ACTION == 'file'
         run: python3 fleurs-rares/envoyer.py --mode "$MODE"
+      - name: Remettre des vidéos refusées en tête de file
+        if: env.ACTION == 'remettre'
+        run: |
+          [ -n "$VIDEO" ] || { echo "::error::indiquer un morceau du nom de chaque vidéo"; exit 1; }
+          python3 fleurs-rares/envoyer.py --remettre "$VIDEO" --mode "$MODE"
       - name: Publier une vidéo avec une musique neuve
         if: env.ACTION == 'video'
         run: |
