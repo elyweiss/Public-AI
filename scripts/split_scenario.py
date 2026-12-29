@@ -20,8 +20,8 @@ from langdetect import detect, DetectorFactory
 
 DetectorFactory.seed = 0
 
-# Langues de Qwen3-TTS proposees par le workflow (l'arabe n'en fait pas partie).
-LANGUES_VOIX = {"fr": "French", "en": "English"}
+# Langues de la voix. L'arabe ne fait pas partie des langues officielles de Qwen3-TTS : "Auto" le laisse essayer.
+LANGUES_VOIX = {"ar": "Auto", "fr": "French", "en": "English"}
 # Wan 2.2 exige des multiples de 32, et 4 x n + 1 images.
 TAILLES = {"9:16": (704, 1280), "16:9": (1280, 704)}
 IMAGES = 73
@@ -32,6 +32,10 @@ CONSIGNE_VIDEO = ("Realistic video, slow, smooth and natural motion. {visuel} Th
 # Sans le couple avatar + produit, rien ne dit qu'il y a un visage ou un sac dans la scene.
 CONSIGNE_VIDEO_LIBRE = ("Realistic video, slow, smooth and natural motion. {visuel} Every person, object and logo stays "
                         "identical and stable. The camera stays perfectly still.")
+CAMERA_FIXE = " The camera stays perfectly still."
+# Un mouvement de camera ecrit dans "visuel" passe avant la consigne de camera fixe.
+CAMERA_BOUGE = re.compile(r"\b(zoom|travelling|panoramique|cam[ée]ra (avance|recule|suit|tourne|monte|descend|pivote|glisse|se (rapproche|d[ée]place|recule)|"
+                          r"moves|pans|follows|zooms|tilts))", re.I)
 PHOTOS_MAX = 4  # limite de FLUX.2 klein
 
 
@@ -183,7 +187,8 @@ def main():
     for sc in scenes:
         num = f"{sc['ordre']:03d}"
         sid = sc["id"]
-        source, meta_source = (prompts.get(sc["ordre"]), meta_images) if prompts else (sc, meta)
+        # Une image choisie dans scenario.md passe avant celle de images.md.
+        source, meta_source = (prompts.get(sc["ordre"]), meta_images) if prompts and not sc["image"] else (sc, meta)
         if source is None:
             if args.etape != "videos":
                 print(f"ERR_PROMPT_IMAGE_ABSENT:{num}-{sid}", file=sys.stderr)
@@ -214,7 +219,11 @@ def main():
             pass
 
         seed_hash = int(hashlib.sha256(f"{args.project}:{sid}:{num}".encode()).hexdigest()[:8], 16) % 2147483647
-        consigne = CONSIGNE_VIDEO if set(references) == {"avatar", "produit"} else CONSIGNE_VIDEO_LIBRE
+        # Image choisie par la personne : rien ne dit ce qu'elle montre, la consigne reste generale.
+        duo = set(references) == {"avatar", "produit"} and not source["image"]
+        consigne = CONSIGNE_VIDEO if duo else CONSIGNE_VIDEO_LIBRE
+        if CAMERA_BOUGE.search(animation):
+            consigne = consigne.replace(CAMERA_FIXE, "")
         scene_obj = {
             "ordre": sc["ordre"],
             "photo": f"images/{num}-{sid}.png",

@@ -36,11 +36,11 @@ on:
         default: ""
         type: string
       langue:
-        description: "Langue cible (fr, en)"
+        description: "Langue cible (fr, en, ar)"
         required: true
         default: "fr"
         type: choice
-        options: ["fr", "en"]
+        options: ["fr", "en", "ar"]
       aspect_ratio:
         description: "Format cible"
         required: true

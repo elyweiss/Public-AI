@@ -125,12 +125,15 @@ def main():
     ap.add_argument("--scenes", required=True, help="scenes/<projet>/ du depot prive")
     ap.add_argument("--inputs", required=True)
     ap.add_argument("--sortie", required=True)
-    ap.add_argument("--scene-id", default="all", help="all, ou noms / numeros separes par des espaces")
+    ap.add_argument("--scene-id", default="all", help="all, fournies (seulement les scenes avec image:), ou noms / numeros separes par des espaces")
     args = ap.parse_args()
 
     voulues = args.scene_id.split()
     fichiers = [f for f in sorted(Path(args.scenes).glob("*.json"))
                 if voulues == ["all"] or {f.stem, f.stem[:3], f.stem[4:]} & set(voulues)]
+    if voulues == ["fournies"]:
+        # Les autres scenes gardent leur image deja sur MEGA : rien n'est demande a Cloudflare.
+        fichiers = [f for f in sorted(Path(args.scenes).glob("*.json")) if json.loads(f.read_text(encoding="utf-8"))["image_fournie"]]
     if not fichiers:
         print("::error::aucune scene : lancer d'abord le stage 0, ou verifier scene_id")
         return 1
