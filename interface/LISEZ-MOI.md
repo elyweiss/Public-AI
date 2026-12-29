@@ -41,10 +41,23 @@ Aucune photo n'est obligatoire. Chaque scène suit la première règle qui lui c
 
 Quatre photos modèles au plus par image. La page écrit ces lignes elle-même quand on donne un rôle à une photo, et « Sans photo » les retire.
 
+## Les images d'abord, puis les vidéos
+
+Au lancement, « Étapes » propose deux choix :
+
+- **Toute la vidéo, sans pause** : les stages 0 à 4 s'enchaînent.
+- **Les images d'abord, puis pause** : la chaîne s'arrête après le stage 1. « Mes vidéos » montre les images, puis « Lancer les vidéos » repart du stage 2 avec ces images.
+
+Pour changer une image, modifier le `visuel` de sa scène : seules les scènes modifiées ou manquantes sont refaites. Si Cloudflare refuse une image, les autres sont gardées, et « Réessayer les images manquantes » ne refait que celle-là. « Lancer les vidéos » n'apparaît que si toutes les images sont là.
+
+Les images en taille réelle restent sur MEGA. La page montre des copies réduites, jointes au brouillon de release du projet par `scripts/publier_apercus.py`. Un projet lancé avant cette option n'a pas de copies : le modifier avec « Les images d'abord » les crée.
+
+Le nouveau `worker.js` se colle **après** la fusion sur `main` : il utilise les nouveaux champs de Supervisor.
+
 ## Modifier un projet
 
 - **Avant l'envoi :** « Modifier » sur le nom ou sur `scenario.md`.
-- **Après :** « Mes vidéos », ouvrir le projet, « Modifier le scénario ». Possible quand rien ne tourne. Les fichiers déjà déposés sont réutilisés, et le projet est relancé depuis le stage 0.
+- **Après :** « Mes vidéos », ouvrir le projet, « Modifier le scénario ». Possible quand rien ne tourne. Les fichiers déjà déposés sont réutilisés, et le projet est relancé depuis le stage 0, entièrement ou jusqu'aux images.
 - Le nom peut changer tant que la chaîne n'a pas été lancée. Ensuite, son dossier MEGA existe et le nom est fixe.
 
 ## Limites

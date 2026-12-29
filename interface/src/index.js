@@ -1,7 +1,7 @@
 // Serveur de l'interface : connexion, dépôt des fichiers, lancement et suivi.
-import { TAILLE_MAX, verifierDepot, erreurNom } from "../public/regles.js";
+import { MODES, TAILLE_MAX, erreurNom, lireScenario, nomScene, scenesChangees, verifierDepot } from "../public/regles.js";
 import * as gh from "./github.js";
-import { resumer } from "./suivi.js";
+import { apercus, resumer } from "./suivi.js";
 
 const DUREE_SESSION = 30 * 24 * 3600;
 const COOKIE = "__Host-session";
@@ -49,6 +49,9 @@ async function connexion(requete, env) {
 const cheminScenario = (projet) => `projets/${projet}/scenario.md`;
 const memeTexte = (a, b) => a.replace(/\r\n/g, "\n").trim() === b.replace(/\r\n/g, "\n").trim();
 
+const choisirMode = (mode) => (MODES.includes(mode) ? mode : "complet");
+const scenesDe = (texte) => lireScenario(texte).scenes.map(nomScene);
+
 async function exiger(env, id) {
   const depot = await gh.lireDepot(env, id);
   if (!depot) throw new Refus(404, "Ce dépôt n'existe plus.");
@@ -62,7 +65,7 @@ async function verifierNom(env, projet) {
 }
 
 async function creer(requete, env) {
-  const { projet, texte, langue, format, fichiers, remplacer } = await requete.json();
+  const { projet, texte, langue, format, fichiers, remplacer, mode } = await requete.json();
   const erreurs = verifierDepot({ projet, texte, langue, format, fichiers });
   if (erreurs.length) throw new Refus(400, erreurs[0], { erreurs });
   const present = await gh.lireFichier(env, cheminScenario(projet));
@@ -71,6 +74,7 @@ async function creer(requete, env) {
   }
   const fiche = {
     version: 1, projet, langue, format, remplacer: Boolean(remplacer), cree: new Date().toISOString(), scenario: false,
+    mode: choisirMode(mode), scenes: scenesDe(texte),
     fichiers: fichiers.map((f, i) => ({ piece: String(i + 1).padStart(3, "0"), nom: f.nom, taille: f.taille })),
   };
   return json({ id: await gh.creerDepot(env, fiche), fiche });
@@ -125,21 +129,74 @@ async function lancer(requete, env, id) {
   return json({ ok: true });
 }
 
+/** Lance Supervisor pour un projet dont les fichiers sont déjà sur MEGA. */
+async function lancerSuperviseur(env, id, fiche, depart, scenes, arret) {
+  const lance = await gh.lancerWorkflow(env, "supervisor.yml", {
+    project_name: fiche.projet, scenario_path: "", langue: fiche.langue, aspect_ratio: fiche.format,
+    start_from_stage: depart, scene_id: scenes, stop_after_stage: arret, depot: String(id),
+  });
+  if (!lance) throw new Refus(502, "GitHub n'a pas confirmé le lancement. Regardez l'onglet Actions avant de recommencer.");
+  fiche.superviseur = lance;
+  await gh.ecrireFiche(env, id, fiche);
+  return json({ ok: true });
+}
+
+/** Refait le plan et les images demandées, puis s'arrête. Leurs anciens aperçus sont retirés : ils ne montrent plus la bonne image. */
+async function lancerImages(env, id, fiche, pieces, scenes) {
+  for (const a of apercus(pieces)) {
+    if (scenes.includes(a.scene) || !fiche.scenes.includes(a.scene)) await gh.supprimerPiece(env, a.id);
+  }
+  fiche.mode = "images";
+  return lancerSuperviseur(env, id, fiche, "plan", scenes.length ? scenes.join(" ") : "aucune", "images");
+}
+
+const sansApercu = (fiche, pieces) => fiche.scenes.filter((s) => !apercus(pieces).some((a) => a.scene === s));
+
+async function etatSuperviseur(env, fiche, pieces) {
+  const [execution, taches] = await Promise.all([gh.lireExecution(env, fiche.superviseur), gh.lireTaches(env, fiche.superviseur)]);
+  return resumer(fiche, null, execution, taches, pieces);
+}
+
+/** Crée les images qui manquent, sans changer le scénario. */
+async function completerImages(env, id) {
+  const { fiche, pieces } = await exiger(env, id);
+  if (!fiche.superviseur || !fiche.scenes) throw new Refus(409, "Ce projet n'est pas encore lancé.");
+  if (!(await etatSuperviseur(env, fiche, pieces)).completable) throw new Refus(409, "Il n'y a pas d'image à refaire pour l'instant.");
+  return lancerImages(env, id, fiche, pieces, sansApercu(fiche, pieces));
+}
+
+/** Voix, vidéos et montage, à partir des images déjà créées. */
+async function animer(env, id) {
+  const { fiche, pieces } = await exiger(env, id);
+  if (!fiche.superviseur || !(await etatSuperviseur(env, fiche, pieces)).animable) throw new Refus(409, "Les images ne sont pas toutes prêtes.");
+  fiche.mode = "videos";
+  return lancerSuperviseur(env, id, fiche, "voix", "all", "fin");
+}
+
+async function lireImage(env, id, scene) {
+  const { pieces } = await exiger(env, id);
+  const apercu = apercus(pieces).find((a) => a.scene === scene);
+  if (!apercu) throw new Refus(404, "Cette image n'existe pas encore.");
+  return new Response(await gh.lirePiece(env, apercu.id), {
+    headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
+  });
+}
+
 async function lireScenarioDepot(env, id) {
   const { fiche } = await exiger(env, id);
   const present = await gh.lireFichier(env, cheminScenario(fiche.projet));
   if (!present) throw new Refus(404, "scenario.md n'est plus dans le dépôt privé.");
-  return json({ projet: fiche.projet, langue: fiche.langue, format: fiche.format, texte: present.texte });
+  return json({ projet: fiche.projet, langue: fiche.langue, format: fiche.format, mode: fiche.mode === "complet" || !fiche.mode ? "complet" : "images", texte: present.texte });
 }
 
 /** Change le scénario d'un projet arrêté ou fini, puis relance. Le nom ne change que si rien n'est encore sur MEGA. */
 async function modifier(requete, env, id) {
-  const { fiche } = await exiger(env, id);
+  const { fiche, pieces } = await exiger(env, id);
   if (!fiche.scenario || !fiche.copie) throw new Refus(409, "L'envoi de ce projet n'est pas terminé.");
   const execution = await gh.lireExecution(env, fiche.superviseur || fiche.copie);
   if (execution && execution.status !== "completed") throw new Refus(409, "Ce projet tourne encore. Attendez la fin, ou arrêtez-le sur GitHub.");
 
-  const { projet, texte, langue, format } = await requete.json();
+  const { projet, texte, langue, format, mode } = await requete.json();
   const renomme = projet !== fiche.projet;
   if (renomme && fiche.superviseur) throw new Refus(400, "Ce projet a déjà son dossier sur MEGA : son nom ne peut plus changer.");
   const erreurs = verifierDepot({ projet, texte, langue, format, fichiers: fiche.fichiers });
@@ -149,8 +206,11 @@ async function modifier(requete, env, id) {
   if (renomme && present && !memeTexte(present.texte, texte)) throw new Refus(409, `Le projet ${projet} existe déjà avec un autre scénario.`);
   if (!present || !memeTexte(present.texte, texte)) await gh.ecrireFichier(env, cheminScenario(projet), texte, `Modifie le scénario ${projet}`, present?.sha);
 
+  // Seules les images touchées par le changement sont refaites, plus celles qui manquent.
+  const scenes = scenesDe(texte);
+  const perimees = !present || format !== fiche.format ? scenes : scenesChangees(present.texte, texte);
   const ancien = fiche.projet;
-  Object.assign(fiche, { projet, langue, format });
+  Object.assign(fiche, { projet, langue, format, scenes, mode: choisirMode(mode) });
   if (renomme) await gh.ecrireFiche(env, id, fiche);
   if (renomme && !fiche.remplacer) {
     const reste = await gh.lireFichier(env, cheminScenario(ancien));
@@ -162,23 +222,22 @@ async function modifier(requete, env, id) {
     return lancer(requete, env, id);
   }
   // Les fichiers sont déjà sur MEGA : on repart directement du stage 0.
-  const lance = await gh.lancerWorkflow(env, "supervisor.yml", {
-    project_name: projet, scenario_path: "", langue, aspect_ratio: format, start_from_stage: "plan", scene_id: "all",
-  });
-  if (!lance) throw new Refus(502, "GitHub n'a pas confirmé le lancement. Regardez l'onglet Actions avant de recommencer.");
-  fiche.superviseur = lance;
-  await gh.ecrireFiche(env, id, fiche);
-  return json({ ok: true });
+  if (fiche.mode === "images") {
+    const manquantes = sansApercu(fiche, pieces);
+    return lancerImages(env, id, fiche, pieces, scenes.filter((s) => perimees.includes(s) || manquantes.includes(s)));
+  }
+  for (const a of apercus(pieces)) await gh.supprimerPiece(env, a.id);
+  return lancerSuperviseur(env, id, fiche, "plan", "all", "fin");
 }
 
 async function suivre(env, id) {
-  const { fiche } = await exiger(env, id);
+  const { fiche, pieces } = await exiger(env, id);
   const [copie, superviseur, taches] = await Promise.all([
     fiche.copie && !fiche.superviseur ? gh.lireExecution(env, fiche.copie) : null,
     fiche.superviseur ? gh.lireExecution(env, fiche.superviseur) : null,
     fiche.superviseur ? gh.lireTaches(env, fiche.superviseur) : [],
   ]);
-  return json({ id, projet: fiche.projet, lance: Boolean(fiche.superviseur), ...resumer(fiche, copie, superviseur, taches) });
+  return json({ id, projet: fiche.projet, lance: Boolean(fiche.superviseur), ...resumer(fiche, copie, superviseur, taches, pieces) });
 }
 
 async function lister(env) {
@@ -207,7 +266,7 @@ async function api(requete, env, url) {
   if (m === "POST" && chemin === "/depots") return creer(requete, env);
   let r = chemin.match(/^\/projets\/([^/]{1,80})$/);
   if (r && m === "GET") return verifierNom(env, decodeURIComponent(r[1]));
-  r = chemin.match(/^\/depots\/(\d{1,15})(?:\/(lancer|scenario|fichiers\/(\d{3})))?$/);
+  r = chemin.match(/^\/depots\/(\d{1,15})(?:\/(lancer|scenario|animer|images|images\/([a-z0-9-]{1,120})|fichiers\/(\d{3})))?$/);
   if (r) {
     const id = Number(r[1]);
     if (!r[2] && m === "GET") return suivre(env, id);
@@ -215,7 +274,10 @@ async function api(requete, env, url) {
     if (r[2] === "lancer" && m === "POST") return lancer(requete, env, id);
     if (r[2] === "scenario" && m === "GET") return lireScenarioDepot(env, id);
     if (r[2] === "scenario" && m === "PUT") return modifier(requete, env, id);
-    if (r[3] && m === "PUT") return recevoir(requete, env, id, r[3]);
+    if (r[2] === "images" && m === "POST") return completerImages(env, id);
+    if (r[2] === "animer" && m === "POST") return animer(env, id);
+    if (r[3] && m === "GET") return lireImage(env, id, r[3]);
+    if (r[4] && m === "PUT") return recevoir(requete, env, id, r[4]);
   }
   throw new Refus(404, "Adresse inconnue.");
 }

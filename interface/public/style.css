@@ -67,3 +67,9 @@ header button[aria-pressed="true"] { color: var(--encre); font-weight: 600; back
 #saisie { display: flex; gap: 8px; align-items: flex-end; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--trait); }
 #saisie textarea { flex: 1; min-width: 0; resize: none; max-height: 160px; min-height: 44px; }
 #joindre { padding: 0 10px; display: grid; place-items: center; }
+
+.apercus { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+.apercus figure { margin: 0; display: grid; gap: 4px; align-content: start; }
+.apercus img { display: block; width: 100%; height: auto; border-radius: 8px; }
+.apercus .vide { display: grid; place-items: center; aspect-ratio: 9 / 16; border: 1px dashed var(--doux); border-radius: 8px; color: var(--doux); font-size: 14px; }
+.apercus figcaption { font-size: 13px; color: var(--doux); overflow-wrap: anywhere; }

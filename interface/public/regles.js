@@ -37,6 +37,19 @@ export function erreurFichier(nom, taille) {
   return "";
 }
 
+/** Ce que la chaîne doit faire : tout, ou s'arrêter après les images pour les regarder. */
+export const MODES = ["complet", "images"];
+
+/** Nom d'une scène partout dans la chaîne : 001-entree-salle. */
+export const nomScene = (s) => `${String(s.ordre).padStart(3, "0")}-${s.id}`;
+
+/** Scènes dont l'image n'est plus la bonne quand le scénario passe d'« avant » à « apres ». */
+export function scenesChangees(avant, apres) {
+  const recette = (s) => JSON.stringify([s.visuel, s.image, s.modeles]);
+  const anciennes = new Map(lireScenario(avant).scenes.map((s) => [nomScene(s), recette(s)]));
+  return lireScenario(apres).scenes.filter((s) => anciennes.get(nomScene(s)) !== recette(s)).map(nomScene);
+}
+
 /** Photos modèles d'une scène, comme references_scene de split_scenario.py. Aucune photo est un choix valable. */
 export function modelesScene(meta, demande) {
   if (demande.toLowerCase() === "aucune") return {};
@@ -80,7 +93,7 @@ export function lireScenario(texte) {
   if (!scenes.length) erreurs.push("Aucune scène trouvée. Chaque scène commence par « ## 01 - nom-de-scene ».");
   const vus = new Set();
   for (const s of scenes) {
-    const nom = `${String(s.ordre).padStart(3, "0")}-${s.id}`;
+    const nom = nomScene(s);
     if (vus.has(s.ordre)) erreurs.push(`Le numéro de scène ${s.ordre} est utilisé deux fois.`);
     vus.add(s.ordre);
     for (const champ of ["visuel", "voix"]) if (!s[champ]) erreurs.push(`Scène ${nom} : « ${champ}: » manque.`);

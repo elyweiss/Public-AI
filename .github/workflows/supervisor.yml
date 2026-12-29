@@ -36,6 +36,17 @@ on:
         required: false
         default: "all"
         type: string
+      stop_after_stage:
+        description: "Derniere etape (images = s'arreter pour regarder les images)"
+        required: false
+        default: "fin"
+        type: choice
+        options: ["fin", "images"]
+      depot:
+        description: "Rempli par l'interface : fiche ou ranger les apercus (laisser vide)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -51,20 +62,22 @@ jobs:
       aspect_ratio: ${{ inputs.aspect_ratio }}
     secrets: inherit
 
+  # scene_id "aucune" : l'interface met a jour le plan sans refaire d'image.
   images:
     needs: [plan]
-    if: ${{ !cancelled() && (inputs.start_from_stage == 'images' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
+    if: ${{ !cancelled() && inputs.scene_id != 'aucune' && (inputs.start_from_stage == 'images' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
     uses: ./.github/workflows/stage1-images.yml
     with:
       project_name: ${{ inputs.project_name }}
       scene_id: ${{ inputs.scene_id }}
       aspect_ratio: ${{ inputs.aspect_ratio }}
+      depot: ${{ inputs.depot }}
     secrets: inherit
 
   # Le stage 2 fait la voix puis les videos, a partir des images du stage 1.
   voix:
     needs: [images]
-    if: ${{ !cancelled() && (inputs.start_from_stage == 'voix' || inputs.start_from_stage == 'videos' || needs.images.result == 'success') }}
+    if: ${{ !cancelled() && inputs.stop_after_stage != 'images' && (inputs.start_from_stage == 'voix' || inputs.start_from_stage == 'videos' || needs.images.result == 'success') }}
     uses: ./.github/workflows/stage2-video-audio.yml
     with:
       project_name: ${{ inputs.project_name }}

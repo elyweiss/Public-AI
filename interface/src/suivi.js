@@ -33,19 +33,51 @@ export function etapesSuperviseur(taches, execution) {
 
 const commence = (taches, cle) => taches.some((t) => (t.name === cle || t.name.startsWith(`${cle} / `)) && t.conclusion !== "skipped");
 
-/** etat global : depot, copie, encours, fini, echec */
-export function resumer(fiche, copie, superviseur, taches) {
+/** Aperçus joints à la fiche par le stage 1 : image-001-entree-salle.jpg. */
+export const apercus = (pieces) => (pieces || []).flatMap((p) => {
+  const scene = p.state === "uploaded" && p.name.match(/^image-(\d{3}-[a-z0-9-]+)\.jpg$/)?.[1];
+  return scene ? [{ id: p.id, scene }] : [];
+});
+
+/** Les étapes d'un lancement partiel : images seules, ou vidéos à partir d'images déjà prêtes. */
+function etapesDuMode(mode, taches, superviseur) {
+  const etapes = etapesSuperviseur(taches, superviseur);
+  if (mode === "videos") return etapes.map((e, i) => (i < 2 ? { ...e, etat: "ok" } : e));
+  if (mode !== "images") return etapes;
+  const [plan, images] = etapes;
+  // Aucune image à refaire : le stage 1 est sauté, les images déjà créées restent bonnes.
+  if (images.etat === "saute" && plan.etat === "ok") images.etat = "ok";
+  return [plan, images];
+}
+
+/** etat global : depot, copie, encours, images (prêtes, en attente d'accord), fini, echec */
+export function resumer(fiche, copie, superviseur, taches, pieces = []) {
   const etapes = [
     { nom: "Scénario enregistré sur GitHub", etat: fiche.scenario ? "ok" : "attente" },
     { nom: "Fichiers copiés sur MEGA et vérifiés", etat: "attente", detail: "" },
-    ...etapesSuperviseur(taches, superviseur),
+    ...etapesDuMode(fiche.mode, taches, superviseur),
   ];
   const lien = (e) => e?.html_url || "";
   if (fiche.superviseur) {
     etapes[1].etat = "ok";
     const fini = superviseur?.status === "completed";
-    const etat = !fini ? "encours" : superviseur.conclusion === "success" ? "fini" : "echec";
-    return { etat, etapes, lien: lien(superviseur), modifiable: fini, erreur: etat === "echec" ? "Une étape de la chaîne a échoué. Ouvrez le détail sur GitHub, puis « Re-run failed jobs » pour reprendre à cette étape. Si le scénario est en cause, modifiez-le ici." : "" };
+    const prets = apercus(pieces);
+    const images = (fiche.scenes || []).map((scene) => ({ scene, version: prets.find((a) => a.scene === scene)?.id || null }));
+    const manquantes = images.filter((i) => !i.version).map((i) => i.scene);
+    const planPret = etapes[2].etat === "ok", completes = images.length > 0 && !manquantes.length;
+    const reussi = superviseur?.conclusion === "success";
+    const etat = !fini ? "encours" : fiche.mode === "images" ? (reussi && completes ? "images" : "echec") : reussi ? "fini" : "echec";
+    const commun = {
+      etat, etapes, images, lien: lien(superviseur), modifiable: fini,
+      animable: fini && etat !== "fini" && planPret && completes,
+      // En mode complet, un aperçu perdu n'explique pas un échec venu après le stage 1.
+      completable: fini && etat === "echec" && planPret && images.length > 0 && !completes && (fiche.mode === "images" || etapes[3].etat === "echec"),
+    };
+    if (commun.completable) {
+      if (reussi) return { ...commun, erreur: `Aperçu non reçu : ${manquantes.join(", ")}. Réessayez les images manquantes.` };
+      return { ...commun, erreur: `Image manquante : ${manquantes.join(", ")}. Le filtre de Cloudflare refuse parfois une image à tort. Réessayez, ou changez le « visuel » de cette scène. Les autres images sont gardées.` };
+    }
+    return { ...commun, erreur: etat === "echec" ? "Une étape de la chaîne a échoué. Ouvrez le détail sur GitHub, puis « Re-run failed jobs » pour reprendre à cette étape. Si le scénario est en cause, modifiez-le ici." : "" };
   }
   if (!fiche.copie) return { etat: "depot", etapes, lien: "", erreur: "" };
   if (copie?.status !== "completed") {

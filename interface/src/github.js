@@ -83,6 +83,18 @@ export const ecrireFiche = (env, id, fiche) =>
 export const supprimerDepot = (env, id) => github(env, "DELETE", `/repos/${env.DEPOT_PRIVE}/releases/${id}`);
 export const supprimerPiece = (env, id) => github(env, "DELETE", `/repos/${env.DEPOT_PRIVE}/releases/assets/${id}`);
 
+/** Contenu d'une pièce jointe. GitHub redirige vers un autre site : le jeton n'y est pas envoyé. */
+export async function lirePiece(env, id) {
+  const r = await fetch(`${env.API_GITHUB}/repos/${env.DEPOT_PRIVE}/releases/assets/${id}`, {
+    redirect: "manual",
+    headers: { Authorization: `Bearer ${env.JETON_GITHUB}`, Accept: "application/octet-stream", "User-Agent": "lancer-videos", "X-GitHub-Api-Version": "2022-11-28" },
+  });
+  const suite = r.headers.get("Location");
+  const fichier = suite ? await fetch(suite) : r;
+  if (!fichier.ok) throw new ErreurGitHub(fichier.status, "GitHub : image illisible.");
+  return fichier.body;
+}
+
 export function envoyerPiece(env, id, nom, flux, taille) {
   // GitHub exige la taille exacte : FixedLengthStream la transmet sans garder le fichier en mémoire.
   const { readable, writable } = new FixedLengthStream(taille);

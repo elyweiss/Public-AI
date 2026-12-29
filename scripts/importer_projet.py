@@ -154,7 +154,8 @@ def main():
             lance = lire("POST", f"/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/supervisor.yml/dispatches", env["JETON_ACTIONS"], {
                 "ref": branche, "return_run_details": True,
                 "inputs": {"project_name": projet, "scenario_path": "", "langue": fiche["langue"], "aspect_ratio": fiche["format"],
-                           "start_from_stage": "plan", "scene_id": "all"}})
+                           "start_from_stage": "plan", "scene_id": "all", "depot": env["DEPOT"],
+                           "stop_after_stage": "images" if fiche.get("mode") == "images" else "fin"}})
         except urllib.error.HTTPError as e:
             raise Arret(f"ERR_SUPERVISOR_{e.code}", "Les fichiers sont sur MEGA, mais GitHub a refusé de lancer Supervisor.")
         fiche.pop("erreur", None)

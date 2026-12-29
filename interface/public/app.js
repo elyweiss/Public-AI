@@ -1,5 +1,5 @@
 import {
-  AUDIOS, IMAGES, LANGUES, FORMATS, ajouterPhoto, erreurFichier, erreurNom, extension, lireScenario, nettoyerNom, nomLibre, racine, retirerPhoto,
+  AUDIOS, IMAGES, LANGUES, FORMATS, MODES, ajouterPhoto, erreurFichier, erreurNom, extension, lireScenario, nettoyerNom, nomLibre, racine, retirerPhoto,
   trouver, verifierDepot,
 } from "./regles.js";
 
@@ -51,7 +51,7 @@ function envoyerFichier(chemin, fichier, progres) {
 /* État du projet en préparation */
 
 const vierge = () => ({
-  nom: "", existe: false, remplacer: false, texte: "", scenario: null, langue: "fr", format: "9:16",
+  nom: "", existe: false, remplacer: false, texte: "", scenario: null, langue: "fr", format: "9:16", mode: "complet",
   photos: [], inconnues: [], audio: null, transcription: "", messages: [], occupe: false, envoi: null, depot: null, edition: null,
 });
 let etat = vierge();
@@ -61,8 +61,8 @@ let minuterie = 0;
 
 const BROUILLON = "brouillon-video";
 function garder() {
-  const { nom, texte, transcription, langue, format } = etat;
-  try { localStorage.setItem(BROUILLON, JSON.stringify({ nom, texte, transcription, langue, format })); } catch { /* stockage indisponible */ }
+  const { nom, texte, transcription, langue, format, mode } = etat;
+  try { localStorage.setItem(BROUILLON, JSON.stringify({ nom, texte, transcription, langue, format, mode })); } catch { /* stockage indisponible */ }
 }
 function oublier() { try { localStorage.removeItem(BROUILLON); } catch { /* stockage indisponible */ } }
 
@@ -189,13 +189,13 @@ async function recevoirTexte(texte) {
 /* Envoi puis lancement */
 
 async function lancer() {
-  const { nom: projet, texte, langue, format, remplacer } = etat;
+  const { nom: projet, texte, langue, format, remplacer, mode } = etat;
   const fichiers = fichiersAEnvoyer();
   etat.messages = [];
   etat.envoi = { nom: "Vérification", part: 0 };
   dessiner();
   try {
-    if (!etat.depot) etat.depot = await api("POST", "/depots", { projet, texte, langue, format, remplacer, fichiers: fichiers.map(({ nom, taille }) => ({ nom, taille })) });
+    if (!etat.depot) etat.depot = await api("POST", "/depots", { projet, texte, langue, format, remplacer, mode, fichiers: fichiers.map(({ nom, taille }) => ({ nom, taille })) });
     const { id, fiche } = etat.depot;
     const total = fichiers.reduce((s, f) => s + f.taille, 0) || 1;
     let faits = 0;
@@ -245,7 +245,7 @@ async function actualiser() {
   if (suivi !== courant || vue !== "suivi") return;
   dessiner();
   const e = courant.donnees?.etat;
-  if (e !== "fini" && e !== "echec" && e !== "depot") minuterie = setTimeout(actualiser, e === "copie" ? 5000 : 30000);
+  if (!["fini", "echec", "depot", "images"].includes(e)) minuterie = setTimeout(actualiser, e === "copie" ? 5000 : 30000);
 }
 
 /* Affichage */
@@ -264,6 +264,8 @@ function choisirFichier(accept, multiple, attendu) {
 }
 const OPTIONS_LANGUE = LANGUES.map((l) => [l, { fr: "Français", en: "Anglais" }[l]]);
 const OPTIONS_FORMAT = FORMATS.map((f) => [f, { "9:16": "9:16 vertical", "16:9": "16:9 horizontal" }[f]]);
+const OPTIONS_MODE = MODES.map((m) => [m, { complet: "Toute la vidéo, sans pause", images: "Les images d'abord, puis pause" }[m]]);
+const AIDE_MODE = "Avec la pause, vous regardez les images avant de lancer les heures de calcul des vidéos.";
 const TYPES_PHOTO = "image/png,image/jpeg,image/webp";
 const TYPES_AUDIO = AUDIOS.map((a) => `.${a}`).join(",") + ",audio/*";
 
@@ -388,7 +390,9 @@ function carteLancement() {
     el("h2", {}, "Lancer la chaîne"),
     el("div", { className: "choix" },
       choix("Langue de la voix", "langue", OPTIONS_LANGUE),
-      choix("Format", "format", OPTIONS_FORMAT)),
+      choix("Format", "format", OPTIONS_FORMAT),
+      choix("Étapes", "mode", OPTIONS_MODE)),
+    p(AIDE_MODE, "doux"),
     etat.existe && el("label", { className: "coche" },
       el("input", { type: "checkbox", checked: etat.remplacer, disabled: Boolean(etat.envoi), onchange: modifier((e) => { etat.remplacer = e.target.checked; }) }),
       el("span", {}, `Le projet ${etat.nom} existe déjà. Remplacer son scénario, et les fichiers du même nom sur MEGA.`)),
@@ -422,6 +426,13 @@ function vueSuivi() {
   const titres = {
     depot: "L'envoi n'est pas terminé.", copie: "Copie vers MEGA en cours.", echec: "Arrêté.",
     encours: "La chaîne tourne. Vous pouvez fermer cette page, elle continue sans vous.", fini: "La vidéo est prête.",
+    images: "Les images sont prêtes. Regardez-les, puis lancez les vidéos.",
+  };
+  const agir = (chemin) => async (e) => {
+    e.target.disabled = true;
+    const courant = suivi;
+    try { await api("POST", `/depots/${courant.id}/${chemin}`, {}); courant.erreur = ""; } catch (x) { courant.erreur = x.message; dessiner(); return; }
+    actualiser();
   };
   return [carte(
     el("h2", {}, d.projet),
@@ -431,8 +442,18 @@ function vueSuivi() {
       el("span", {}, e.nom, e.detail && el("small", {}, e.detail))))),
     d.erreur && p(d.erreur, "erreur"),
     suivi.erreur && p(suivi.erreur, "erreur"),
+    d.images?.some((i) => i.version) && el("div", { className: "apercus" }, d.images.map((i) => {
+      const adresse = `/api/depots/${suivi.id}/images/${i.scene}?v=${i.version}`;
+      return el("figure", {},
+        i.version ? el("a", { href: adresse, target: "_blank", rel: "noreferrer" }, el("img", { src: adresse, alt: `Image de la scène ${i.scene}`, loading: "lazy" }))
+          : el("span", { className: "vide" }, d.etat === "encours" ? "En attente" : "Manquante"),
+        el("figcaption", {}, i.scene));
+    })),
+    d.animable && p("Pour changer une image, modifiez le « visuel » de sa scène : seules les scènes modifiées sont refaites.", "doux"),
     d.etat === "fini" && p(`Sur MEGA : ${d.projet}/stage4_output/final.mp4`),
     el("div", { className: "actions" },
+      d.animable && bouton("Lancer les vidéos", agir("animer"), { className: "principal" }),
+      d.completable && bouton("Réessayer les images manquantes", agir("images"), { className: "principal" }),
       d.relance && bouton("Réessayer la copie", async (e) => {
         e.target.disabled = true;
         try { await api("POST", `/depots/${suivi.id}/lancer`, {}); } catch (x) { suivi.erreur = x.message; dessiner(); return; }
@@ -471,7 +492,8 @@ function carteModification(d) {
       el("input", { value: e.projet, disabled: d.lance, oninput: (x) => { e.projet = x.target.value; } })),
     d.lance && p("Le nom ne change plus : le dossier de ce projet existe déjà sur MEGA.", "doux"),
     el("div", { className: "choix" },
-      choix("Langue de la voix", "langue", OPTIONS_LANGUE), choix("Format", "format", OPTIONS_FORMAT)),
+      choix("Langue de la voix", "langue", OPTIONS_LANGUE), choix("Format", "format", OPTIONS_FORMAT), choix("Étapes", "mode", OPTIONS_MODE)),
+    p("Avec « Les images d'abord », seules les images des scènes modifiées ou manquantes sont refaites.", "doux"),
     editeurScenario(e, (s) => { envoyer.disabled = s.erreurs.length > 0; }),
     p("Les photos et la voix déjà déposées sont réutilisées. Vous pouvez retirer une photo du texte, mais pas en ajouter une nouvelle : pour cela, créez un nouveau projet.", "doux"),
     courant.erreur && el("p", { className: "erreur", role: "alert" }, courant.erreur),
@@ -574,6 +596,7 @@ try {
     if (b.texte) choisirScenario(b.texte);
     if (LANGUES.includes(b.langue)) etat.langue = b.langue;
     if (FORMATS.includes(b.format)) etat.format = b.format;
+    if (MODES.includes(b.mode)) etat.mode = b.mode;
     if (b.nom) etat.nomBrouillon = b.nom;
   }
 } catch { /* brouillon illisible : on repart de zéro */ }
