@@ -37,17 +37,45 @@ export function erreurFichier(nom, taille) {
   return "";
 }
 
-/** Ce que la chaîne doit faire : tout, ou s'arrêter après les images pour les regarder. */
-export const MODES = ["complet", "images"];
+/** Ce que la chaîne doit faire : les images seulement, les vidéos à partir des images déjà sur MEGA, ou tout. */
+export const MODES = ["images", "videos", "complet"];
+
+/** Un texte avec des scènes mais sans aucune voix est un images.md : il ne sert qu'à créer les images. */
+export const estImages = (texte) => /^\s*##/m.test(texte) && !/^\s*voix\s*:/im.test(texte);
 
 /** Nom d'une scène partout dans la chaîne : 001-entree-salle. */
 export const nomScene = (s) => `${String(s.ordre).padStart(3, "0")}-${s.id}`;
 
-/** Scènes dont l'image n'est plus la bonne quand le scénario passe d'« avant » à « apres ». */
+/** Scènes dont l'image n'est plus la bonne quand le projet passe d'« avant » à « apres » (deux résultats de lireProjet). */
 export function scenesChangees(avant, apres) {
-  const recette = (s) => JSON.stringify([s.visuel, s.image, s.modeles]);
-  const anciennes = new Map(lireScenario(avant).scenes.map((s) => [nomScene(s), recette(s)]));
-  return lireScenario(apres).scenes.filter((s) => anciennes.get(nomScene(s)) !== recette(s)).map(nomScene);
+  const recettes = (lu) => new Map(lu.scenes.map((nom) => {
+    const s = lu[lu.source]?.scenes.find((x) => x.ordre === Number(nom.slice(0, 3)));
+    return [nom, s && JSON.stringify([s.visuel, s.image, s.modeles, s.descriptions])];
+  }));
+  const anciennes = recettes(avant);
+  return [...recettes(apres)].filter(([nom, recette]) => anciennes.get(nom) !== recette).map(([nom]) => nom);
+}
+
+/** Lignes « photo1: nom.png | ce qu'elle montre » : [{ numero, nom, description }]. */
+export function photosNumerotees(meta) {
+  return Object.entries(meta).flatMap(([cle, valeur]) => {
+    const m = cle.match(/^photo\s*(\d{1,2})$/), [nom, ...suite] = valeur.split("|");
+    return m && nom.trim() ? [{ numero: Number(m[1]), nom: nomSeul(nom), description: suite.join("|").trim() }] : [];
+  }).sort((a, b) => a.numero - b.numero);
+}
+
+/** Photos choisies par « photos: 1, 3 », comme photos_scene de split_scenario.py ; toutes si la scène ne choisit pas. */
+function photosScene(photos, demande) {
+  if (demande.toLowerCase() === "aucune") return { roles: {}, inconnues: [] };
+  const choix = demande.split(",").map((x) => x.trim()).filter(Boolean);
+  const voulus = choix.length ? [...new Set(choix.map((x) => (/^\d+$/.test(x) ? Number(x) : x)))] : photos.map((x) => x.numero);
+  const roles = {}, inconnues = [];
+  for (const n of voulus) {
+    const photo = photos.find((x) => x.numero === n);
+    if (!photo) inconnues.push(n);
+    else roles[!roles.avatar && /^(l')?(avatar|personnage)(?![\p{L}\p{N}_])/iu.test(photo.description) ? "avatar" : `photo${n}`] = photo.nom;
+  }
+  return { roles, inconnues };
 }
 
 /** Photos modèles d'une scène, comme references_scene de split_scenario.py. Aucune photo est un choix valable. */
@@ -65,8 +93,11 @@ export function modelesScene(meta, demande) {
   return roles;
 }
 
-/** Lit scenario.md comme le stage 0, et signale ce que le stage 0 ignorerait sans rien dire. */
-export function lireScenario(texte) {
+/**
+ * Lit scenario.md comme le stage 0, et signale ce que le stage 0 ignorerait sans rien dire.
+ * genre "images" : images.md, sans voix. genre "animation" : scenario.md dont les images viennent d'ailleurs, sans photo.
+ */
+export function lireScenario(texte, genre = "") {
   const meta = {}, scenes = [], erreurs = [], alertes = [];
   let scene = null;
   texte.replace(/^\ufeff/, "").split(/\r\n|\r|\n/).forEach((brute, i) => {
@@ -74,7 +105,7 @@ export function lireScenario(texte) {
     if (!ligne) return;
     const titre = ligne.match(/^##\s*(\d{1,3})\s*-\s*([a-z0-9-]+)\s*$/);
     if (titre) {
-      scene = { ordre: Number(titre[1]), id: titre[2], visuel: "", voix: "", image: "", references: "" };
+      scene = { ordre: Number(titre[1]), id: titre[2], visuel: "", voix: "", image: "", references: "", photos: "" };
       scenes.push(scene);
       return;
     }
@@ -83,10 +114,11 @@ export function lireScenario(texte) {
       return;
     }
     const deux = ligne.indexOf(":");
-    const cle = deux < 0 ? "" : ligne.slice(0, deux).trim().toLowerCase();
+    let cle = deux < 0 ? "" : ligne.slice(0, deux).trim().toLowerCase();
+    if (cle === "prompt") cle = "visuel";
     const valeur = ligne.slice(deux + 1).trim();
     if (!scene) { if (cle) meta[cle] = valeur; }
-    else if (["visuel", "voix", "image", "references"].includes(cle)) scene[cle] = valeur;
+    else if (["visuel", "voix", "image", "references", "photos"].includes(cle)) scene[cle] = valeur;
     else alertes.push(`Ligne ${i + 1} ignorée par la chaîne : chaque champ doit tenir sur une seule ligne.`);
   });
 
@@ -96,7 +128,9 @@ export function lireScenario(texte) {
     const nom = nomScene(s);
     if (vus.has(s.ordre)) erreurs.push(`Le numéro de scène ${s.ordre} est utilisé deux fois.`);
     vus.add(s.ordre);
-    for (const champ of ["visuel", "voix"]) if (!s[champ]) erreurs.push(`Scène ${nom} : « ${champ}: » manque.`);
+    for (const champ of genre === "images" ? ["visuel"] : ["visuel", "voix"]) {
+      if (!s[champ]) erreurs.push(`Scène ${nom} : « ${genre === "images" ? "prompt" : champ}: » manque.`);
+    }
   }
 
   // Photos que le stage 1 ira chercher dans inputs.
@@ -105,14 +139,20 @@ export function lireScenario(texte) {
     if (nom && !photos.some((p) => egal(p.nom, nom))) photos.push({ nom, role });
   };
   const ROLES = { avatar: "personnage", produit: "produit" };
+  const numerotees = photosNumerotees(meta);
   for (const s of scenes) {
-    if (s.image) { s.modeles = {}; continue; }
-    s.modeles = modelesScene(meta, s.references);
+    if (s.image || genre === "animation") { s.modeles = {}; continue; }
+    if (numerotees.length && !s.references) {
+      const { roles, inconnues } = photosScene(numerotees, s.photos);
+      s.modeles = roles;
+      s.descriptions = numerotees.filter((x) => Object.values(roles).includes(x.nom)).map((x) => x.description);
+      for (const n of inconnues) erreurs.push(`Scène ${s.ordre} : la photo ${n} n'est pas décrite en haut. Modèle : « photo1: avatar.png | l'avatar ».`);
+    } else s.modeles = modelesScene(meta, s.references);
     const noms = Object.entries(s.modeles);
     if (noms.length > MODELES_MAX) erreurs.push(`Scène ${s.ordre} : ${noms.length} photos modèles, ${MODELES_MAX} au plus par image.`);
-    for (const [role, nom] of noms) demander(nom, ROLES[role] || (s.references ? `modèle, scène ${s.ordre}` : "modèle"));
+    for (const [role, nom] of noms) demander(nom, ROLES[role] || numerotees.find((x) => x.nom === nom)?.description || (s.references ? `modèle, scène ${s.ordre}` : "modèle"));
   }
-  for (const s of scenes) demander(s.image ? nomSeul(s.image) : "", `image de départ, scène ${s.ordre}`);
+  if (genre !== "animation") for (const s of scenes) demander(s.image ? nomSeul(s.image) : "", `image de départ, scène ${s.ordre}`);
 
   return {
     erreurs, alertes, meta, scenes, photos,
@@ -123,6 +163,32 @@ export function lireScenario(texte) {
   };
 }
 
+/**
+ * Réunit les deux fichiers d'un projet selon ce qui est lancé.
+ * source : le texte qui décrit les images et nomme les photos ("images", "texte", ou "" quand elles sont déjà sur MEGA).
+ */
+export function lireProjet({ texte, images, mode }) {
+  const source = mode === "videos" ? "" : images ? "images" : "texte";
+  const fichiers = {
+    images: images && mode !== "videos" ? lireScenario(images, "images") : null,
+    texte: texte ? lireScenario(texte, source === "texte" ? "" : "animation") : null,
+  };
+  const erreurs = [];
+  if (mode === "images" && !images && !texte) erreurs.push("Il manque images.md.");
+  if (mode !== "images" && !texte) erreurs.push("Il manque scenario.md.");
+  for (const [cle, nom] of [["images", "images.md"], ["texte", "scenario.md"]]) {
+    if (fichiers[cle]) erreurs.push(...fichiers[cle].erreurs.map((e) => (fichiers.images && fichiers.texte ? `${nom} : ${e}` : e)));
+  }
+  if (mode === "complet" && fichiers.images && fichiers.texte) {
+    const prompts = new Set(fichiers.images.scenes.map((s) => s.ordre));
+    const sans = fichiers.texte.scenes.filter((s) => !prompts.has(s.ordre)).map(nomScene);
+    if (sans.length) erreurs.push(`Pas de prompt d'image avec le même numéro dans images.md pour : ${sans.join(", ")}.`);
+  }
+  // Les images portent le nom des scènes de images.md quand elles sont créées seules, sinon celui de scenario.md.
+  const liste = mode === "videos" ? null : mode === "images" ? fichiers[source] : fichiers.texte;
+  return { ...fichiers, source, erreurs, photos: fichiers[source]?.photos || [], scenes: (liste?.scenes || []).map(nomScene) };
+}
+
 /** Même recherche que le stage 1 : nom exact, sinon même nom avec une autre extension. */
 export function trouver(nom, fichiers) {
   return fichiers.find((f) => f.nom.toLowerCase() === nom.toLowerCase())
@@ -130,16 +196,16 @@ export function trouver(nom, fichiers) {
 }
 
 /** Tout ce qui bloquerait la chaîne, vérifié avant le moindre envoi. */
-export function verifierDepot({ projet, texte, langue, format, fichiers }) {
+export function verifierDepot({ projet, texte, images, mode = "complet", langue, format, fichiers }) {
   const erreurs = [];
   const nom = erreurNom(projet || "");
   if (nom) erreurs.push(nom);
   if (!LANGUES.includes(langue)) erreurs.push("Langue inconnue.");
   if (!FORMATS.includes(format)) erreurs.push("Format inconnu.");
-  if (!texte || texte.length > 60000) erreurs.push("Scénario vide ou trop long.");
+  if ([texte, images].some((t) => t && (typeof t !== "string" || t.length > 60000))) return [...erreurs, "Texte trop long."];
   if (!Array.isArray(fichiers) || fichiers.length > FICHIERS_MAX) return [...erreurs, "Liste de fichiers refusée."];
-  const scenario = lireScenario(texte || "");
-  erreurs.push(...scenario.erreurs);
+  const lu = lireProjet({ texte, images, mode });
+  erreurs.push(...lu.erreurs);
 
   const noms = new Set();
   for (const f of fichiers) {
@@ -148,7 +214,7 @@ export function verifierDepot({ projet, texte, langue, format, fichiers }) {
     if (noms.has(f.nom.toLowerCase())) erreurs.push(`Deux fichiers portent le nom ${f.nom}.`);
     noms.add(f.nom.toLowerCase());
   }
-  for (const p of scenario.photos) if (!trouver(p.nom, fichiers)) erreurs.push(`Photo manquante : ${p.nom} (${p.role}).`);
+  for (const p of lu.photos) if (!trouver(p.nom, fichiers)) erreurs.push(`Photo manquante : ${p.nom} (${p.role}).`);
   const audios = fichiers.filter((f) => AUDIOS.includes(extension(f.nom)));
   if (audios.length > 1) erreurs.push("Un seul audio à cloner par projet.");
   for (const a of audios) {
@@ -186,6 +252,11 @@ export function ecrireChamp(texte, ordre, cle, valeur) {
 /** role : "avatar", "produit", "modele" (toutes les scènes), ou le numéro d'une scène pour son image de départ. */
 export function ajouterPhoto(texte, role, nom) {
   if (typeof role === "number") return ecrireChamp(texte, role, "image", nom);
+  const numerotees = photosNumerotees(lireScenario(texte).meta);
+  if (numerotees.length) {
+    const montre = { avatar: " | l'avatar", produit: " | le produit" }[role] || "";
+    return ecrireChamp(texte, null, `photo${numerotees.at(-1).numero + 1}`, `${nom}${montre}`);
+  }
   if (role !== "modele") return ecrireChamp(texte, null, role, nom);
   return ecrireChamp(texte, null, "references", [...lister(lireScenario(texte).meta.references), nom].join(", "));
 }
@@ -193,6 +264,14 @@ export function ajouterPhoto(texte, role, nom) {
 /** Retire une photo partout où le scénario la nomme. */
 export function retirerPhoto(texte, nom) {
   const { meta, scenes } = lireScenario(texte);
+  for (const { numero } of photosNumerotees(meta).filter((x) => egal(x.nom, nom))) {
+    for (const cle of Object.keys(meta).filter((c) => c.replace(/\s/g, "") === `photo${numero}`)) texte = ecrireChamp(texte, null, cle, "");
+    for (const s of scenes.filter((x) => x.photos)) {
+      const choix = s.photos.split(",").map((x) => x.trim()).filter(Boolean);
+      const reste = choix.filter((x) => Number(x) !== numero);
+      if (reste.length !== choix.length) { s.photos = reste.join(", ") || "aucune"; texte = ecrireChamp(texte, s.ordre, "photos", s.photos); }
+    }
+  }
   const sans = (valeur) => lister(valeur).filter((n) => !egal(n, nom)).join(", ");
   for (const [ordre, champs] of [[null, meta], ...scenes.map((s) => [s.ordre, s])]) {
     for (const cle of ["avatar", "produit", "references", "image"]) {

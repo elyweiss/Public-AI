@@ -32,7 +32,7 @@ on:
         type: choice
         options: ["plan", "images", "voix", "videos", "montage"]
       scene_id:
-        description: "ID de scene specifique (ou 'all')"
+        description: "ID de scene specifique, 'all', ou 'aucune' (garder les images deja sur MEGA)"
         required: false
         default: "all"
         type: string
@@ -60,9 +60,10 @@ jobs:
       scenario_path: ${{ inputs.scenario_path }}
       langue: ${{ inputs.langue }}
       aspect_ratio: ${{ inputs.aspect_ratio }}
+      etape: ${{ inputs.stop_after_stage == 'images' && 'images' || inputs.scene_id == 'aucune' && 'videos' || 'complet' }}
     secrets: inherit
 
-  # scene_id "aucune" : l'interface met a jour le plan sans refaire d'image.
+  # scene_id "aucune" : aucune image a creer, elles sont deja sur MEGA.
   images:
     needs: [plan]
     if: ${{ !cancelled() && inputs.scene_id != 'aucune' && (inputs.start_from_stage == 'images' || (inputs.start_from_stage == 'plan' && needs.plan.result == 'success')) }}
@@ -76,12 +77,12 @@ jobs:
 
   # Le stage 2 fait la voix puis les videos, a partir des images du stage 1.
   voix:
-    needs: [images]
-    if: ${{ !cancelled() && inputs.stop_after_stage != 'images' && (inputs.start_from_stage == 'voix' || inputs.start_from_stage == 'videos' || needs.images.result == 'success') }}
+    needs: [plan, images]
+    if: ${{ !cancelled() && inputs.stop_after_stage != 'images' && (inputs.start_from_stage == 'voix' || inputs.start_from_stage == 'videos' || needs.images.result == 'success' || (inputs.scene_id == 'aucune' && needs.plan.result == 'success')) }}
     uses: ./.github/workflows/stage2-video-audio.yml
     with:
       project_name: ${{ inputs.project_name }}
-      scene_id: ${{ inputs.scene_id }}
+      scene_id: ${{ inputs.scene_id == 'aucune' && 'all' || inputs.scene_id }}
     secrets: inherit
 
   montage:

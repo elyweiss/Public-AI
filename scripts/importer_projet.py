@@ -57,6 +57,14 @@ def lire(methode, chemin, jeton, corps=None):
     return json.loads(brut) if brut else {}
 
 
+def existe(depot_prive, fichier, branche, jeton):
+    try:
+        lire("GET", f"/repos/{depot_prive}/contents/{fichier}?ref={branche}", jeton)
+        return True
+    except urllib.error.HTTPError:
+        return False
+
+
 def telecharger(depot_prive, piece, cible, jeton):
     for essai in range(4):
         try:
@@ -145,10 +153,10 @@ def main():
     pieces = {p["name"]: p for p in release["assets"] if p["state"] == "uploaded"}
     branche = env["GITHUB_REF_NAME"]
     try:
-        try:
-            lire("GET", f"/repos/{prive}/contents/projets/{projet}/scenario.md?ref={branche}", jeton)
-        except urllib.error.HTTPError:
-            raise Arret("ERR_SCENARIO_ABSENT", "scenario.md est absent du dépôt privé.")
+        # images.md suffit pour créer les images ; les vidéos demandent scenario.md.
+        textes = ["images.md", "scenario.md"] if fiche.get("mode") == "images" else ["scenario.md"]
+        if not any(existe(prive, f"projets/{projet}/{nom}", branche, jeton) for nom in textes):
+            raise Arret("ERR_SCENARIO_ABSENT", f"{' ou '.join(textes)} est absent du dépôt privé.")
         copier(fiche, pieces, prive, jeton, f"mega:{projet}/inputs")
         try:
             lance = lire("POST", f"/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/supervisor.yml/dispatches", env["JETON_ACTIONS"], {

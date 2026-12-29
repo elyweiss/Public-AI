@@ -42,7 +42,15 @@ export const apercus = (pieces) => (pieces || []).flatMap((p) => {
 /** Les étapes d'un lancement partiel : images seules, ou vidéos à partir d'images déjà prêtes. */
 function etapesDuMode(mode, taches, superviseur) {
   const etapes = etapesSuperviseur(taches, superviseur);
-  if (mode === "videos") return etapes.map((e, i) => (i < 2 ? { ...e, etat: "ok" } : e));
+  if (mode === "videos") {
+    // Aucune image n'est créée : le début du stage 2 vérifie que chaque scène a la sienne sur MEGA.
+    const [plan, , ...suite] = etapes;
+    const controle = taches.find((t) => t.name === "voix / plan")?.conclusion;
+    if (plan.etat === "encours" && taches.filter((t) => t.name.startsWith("plan / ")).every((t) => t.conclusion === "success")) plan.etat = "ok";
+    const images = controle === "success" ? "ok" : controle === "failure" ? "echec" : "attente";
+    if (images === "echec") suite[0].etat = "attente";
+    return [plan, { nom: "Images déjà sur MEGA", etat: images, detail: "" }, ...suite];
+  }
   if (mode !== "images") return etapes;
   const [plan, images] = etapes;
   // Aucune image à refaire : le stage 1 est sauté, les images déjà créées restent bonnes.
@@ -53,10 +61,11 @@ function etapesDuMode(mode, taches, superviseur) {
 /** etat global : depot, copie, encours, images (prêtes, en attente d'accord), fini, echec */
 export function resumer(fiche, copie, superviseur, taches, pieces = []) {
   const etapes = [
-    { nom: "Scénario enregistré sur GitHub", etat: fiche.scenario ? "ok" : "attente" },
+    { nom: "Textes enregistrés sur GitHub", etat: fiche.scenario ? "ok" : "attente" },
     { nom: "Fichiers copiés sur MEGA et vérifiés", etat: "attente", detail: "" },
     ...etapesDuMode(fiche.mode, taches, superviseur),
   ];
+  if (fiche.surMega) etapes[1].nom = "Dossier du projet déjà sur MEGA";
   const lien = (e) => e?.html_url || "";
   if (fiche.superviseur) {
     etapes[1].etat = "ok";
@@ -69,10 +78,14 @@ export function resumer(fiche, copie, superviseur, taches, pieces = []) {
     const etat = !fini ? "encours" : fiche.mode === "images" ? (reussi && completes ? "images" : "echec") : reussi ? "fini" : "echec";
     const commun = {
       etat, etapes, images, lien: lien(superviseur), modifiable: fini,
+      sansScenario: fiche.animation === false,
       animable: fini && etat !== "fini" && planPret && completes,
       // En mode complet, un aperçu perdu n'explique pas un échec venu après le stage 1.
       completable: fini && etat === "echec" && planPret && images.length > 0 && !completes && (fiche.mode === "images" || etapes[3].etat === "echec"),
     };
+    if (fiche.mode === "videos" && etapes[3].etat === "echec") {
+      return { ...commun, erreur: `Une image manque dans ${fiche.projet}/stage1_images sur MEGA, ou MEGA ne répond pas. Chaque scène a besoin d'une image PNG avec son numéro, par exemple 001-nom-de-scene.png. Vérifiez le dossier et le nom du projet, puis relancez.` };
+    }
     if (commun.completable) {
       if (reussi) return { ...commun, erreur: `Aperçu non reçu : ${manquantes.join(", ")}. Réessayez les images manquantes.` };
       return { ...commun, erreur: `Image manquante : ${manquantes.join(", ")}. Le filtre de Cloudflare refuse parfois une image à tort. Réessayez, ou changez le « visuel » de cette scène. Les autres images sont gardées.` };

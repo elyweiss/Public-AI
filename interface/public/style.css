@@ -32,7 +32,7 @@ header button[aria-pressed="true"] { color: var(--encre); font-weight: 600; back
 #fil { overflow-y: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 14px; }
 #fil.survol { outline: 2px dashed var(--accent); outline-offset: -8px; }
 
-.bulle { max-width: 90%; display: grid; gap: 10px; overflow-wrap: anywhere; }
+.bulle { max-width: 90%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; }
 .bulle.moi { align-self: flex-end; display: flex; flex-wrap: wrap; align-items: center; background: var(--moi); border-radius: 16px 16px 4px 16px; padding: 10px 14px; }
 .bulle.carte { width: 100%; max-width: 100%; background: var(--carte); border: 1px solid var(--trait); border-radius: 14px; padding: 16px; }
 .bulle h2 { font-size: 16px; margin: 0; }
@@ -46,7 +46,8 @@ header button[aria-pressed="true"] { color: var(--encre); font-weight: 600; back
 .ligne .corps { flex-basis: 140px; }
 .ligne select { max-width: 100%; }
 .ligne .vide { border: 1px dashed var(--doux); }
-.champ { display: grid; gap: 6px; }
+.champ { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.champ select { max-width: 100%; }
 .champ textarea { width: 100%; min-height: 84px; resize: vertical; }
 .scenario { width: 100%; min-height: 45vh; resize: vertical; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
 .choix { display: flex; flex-wrap: wrap; gap: 16px; }
@@ -73,3 +74,4 @@ header button[aria-pressed="true"] { color: var(--encre); font-weight: 600; back
 .apercus img { display: block; width: 100%; height: auto; border-radius: 8px; }
 .apercus .vide { display: grid; place-items: center; aspect-ratio: 9 / 16; border: 1px dashed var(--doux); border-radius: 8px; color: var(--doux); font-size: 14px; }
 .apercus figcaption { font-size: 13px; color: var(--doux); overflow-wrap: anywhere; }
+.coche small { display: block; }

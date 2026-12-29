@@ -40,10 +40,12 @@ jobs:
       scenes: ${{ steps.liste.outputs.scenes }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           repository: ${{ env.PRIVATE_REPO }}
           ref: ${{ github.ref_name }}
           token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: private
           persist-credentials: false
           sparse-checkout: scenes
       - id: liste
@@ -51,10 +53,23 @@ jobs:
           SCENE_ID: ${{ inputs.scene_id }}
         run: |
           [[ "$PROJECT_NAME" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::nom de projet invalide"; exit 1; }
-          scenes=$(find "scenes/$PROJECT_NAME" -name '*.json' -printf '%f\n' | sort | sed 's/\.json$//' | jq -Rnc --arg v "$SCENE_ID" \
+          scenes=$(find "private/scenes/$PROJECT_NAME" -name '*.json' -printf '%f\n' | sort | sed 's/\.json$//' | jq -Rnc --arg v "$SCENE_ID" \
             '($v | split(" ")) as $v | [inputs | select($v == ["all"] or ([., .[:3], .[4:]] - $v | length) < 3)]')
           [ "$scenes" != "[]" ] || { echo "::error::aucune scene : lancer d'abord le stage 0"; exit 1; }
           echo "scenes=$scenes" >> "$GITHUB_OUTPUT"
+      - name: Connexion MEGA
+        uses: ./.github/actions/mega
+        with:
+          email: ${{ secrets.MEGA_EMAIL }}
+          password: ${{ secrets.MEGA_PASSWORD }}
+      - name: Verifier que chaque scene a son image
+        env:
+          SCENES: ${{ steps.liste.outputs.scenes }}
+        run: |
+          rclone lsf "mega:$PROJECT_NAME/stage1_images" --files-only > liste.txt || [ $? -eq 3 ]
+          manque=0
+          for s in $(jq -r '.[]' <<< "$SCENES"); do bash scripts/image_scene.sh liste.txt "$s" >/dev/null || manque=1; done
+          exit "$manque"
 
   moteur:
     runs-on: ubuntu-24.04
@@ -83,6 +98,7 @@ jobs:
           if-no-files-found: error
 
   voix:
+    needs: [plan]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -164,7 +180,9 @@ jobs:
         run: |
           mkdir -p travail
           cp "private/scenes/$PROJECT_NAME/$SCENE.json" travail/scene.json
-          rclone copyto "mega:$PROJECT_NAME/stage1_images/$SCENE.png" travail/image.png \
+          rclone lsf "mega:$PROJECT_NAME/stage1_images" --files-only > travail/liste.txt
+          image=$(bash scripts/image_scene.sh travail/liste.txt "$SCENE")
+          rclone copyto "mega:$PROJECT_NAME/stage1_images/$image" travail/image.png \
             || { echo "::error::image absente : lancer d'abord le stage 1"; exit 1; }
           brut="mega:$PROJECT_NAME/stage2_raw/latents/$SCENE"
           emp=$( (jq -cS '{texte,graine,largeur,hauteur,images}' travail/scene.json; cat travail/image.png) | sha256sum | cut -c1-16)
