@@ -3,7 +3,8 @@
 
 - "image: nom.png" dans une scene du scenario : la photo de inputs est utilisee telle quelle.
 - sinon, FLUX.2 klein (Cloudflare Workers AI) cree l'image a partir du texte "visuel", avec
-  0 a 4 photos modeles : "avatar", "produit" et "references" du scenario.
+  0 a 4 photos modeles : "avatar", "produit" et "references", ou les photos numerotees de images.md
+  avec la description de ce qu'elles montrent.
 
 Secrets : CF_ACCOUNT_ID, CF_API_TOKEN. Les journaux sont publics : ni prompt ni texte affiche.
 """
@@ -36,9 +37,16 @@ ROLES = {
 }
 
 
-def rediger(visuel, roles):
-    """Consigne de FLUX.2, selon les photos vraiment fournies."""
-    p = "".join(ROLES["modele" if r.startswith("modele") else r].format(n=n) for n, r in enumerate(roles, 1))
+def rediger(visuel, roles, descriptions=None):
+    """Consigne de FLUX.2, selon les photos vraiment fournies et ce qu'elles montrent."""
+    descriptions = descriptions or {}
+    p = ""
+    for n, r in enumerate(roles, 1):
+        p += ROLES[r if r in ROLES else "modele"].format(n=n)
+        if r in descriptions:
+            p += f"Image {n} shows: {descriptions[r].rstrip('. ')}. "
+    if sum(r.startswith("photo") for r in roles) > 1:
+        p += "Several reference images can show the same object from different angles: it is one single object, shown once. "
     p += f"Create one realistic photograph, the first moment of this scene: {visuel} "
     if roles:
         p += "The place comes from the scene, never from the plain background of the reference images. "
@@ -153,7 +161,7 @@ def main():
                     tampon = io.BytesIO()
                     p.save(tampon, "PNG")
                     photos.append(tampon.getvalue())
-                prompt = rediger(s["visuel"], [role for role, _ in sources])
+                prompt = rediger(s["visuel"], [role for role, _ in sources], s.get("descriptions"))
                 im, origine = generer(compte, jeton, prompt, photos, *taille, s["graine"]), f"generee, {len(photos)} photo(s) modele(s)"
             ImageOps.fit(im, taille, Image.LANCZOS).save(sortie / Path(s["photo"]).name)
             print(f"{f.stem} : {origine}, {taille[0]}x{taille[1]}")

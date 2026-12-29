@@ -15,6 +15,10 @@ on:
       aspect_ratio:
         required: true
         type: string
+      etape:
+        required: false
+        default: "complet"
+        type: string
     outputs:
       scenes_json:
         description: "Liste JSON des scenes generees"
@@ -58,6 +62,7 @@ jobs:
       SCENARIO_PATH: ${{ inputs.scenario_path || format('projets/{0}/scenario.md', inputs.project_name) }}
       LANGUE: ${{ inputs.langue }}
       ASPECT_RATIO: ${{ inputs.aspect_ratio }}
+      ETAPE: ${{ inputs.etape || 'complet' }}
       PRIVATE_REPO: elyweiss/Private-Ai
 
     steps:
@@ -83,7 +88,8 @@ jobs:
       - name: Decouper le scenario et generer les JSON (mode discret)
         id: split
         run: |
-          SCENES=$(python3 scripts/split_scenario.py             --scenario "private/${SCENARIO_PATH}"             --private-dir private             --project "$PROJECT_NAME"             --langue "$LANGUE"             --ratio "$ASPECT_RATIO")
+          SCENES=$(python3 scripts/split_scenario.py             --scenario "private/${SCENARIO_PATH}"             --private-dir private             --project "$PROJECT_NAME"             --langue "$LANGUE"             --ratio "$ASPECT_RATIO" \
+            --images "private/projets/$PROJECT_NAME/images.md" --etape "$ETAPE")
           echo "scenes_json=${SCENES}" >> "$GITHUB_OUTPUT"
           echo "Stage 0 OK | Scenes count: $(echo "$SCENES" | jq length)"
 

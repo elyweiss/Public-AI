@@ -12,6 +12,10 @@ on:
       aspect_ratio:
         required: true
         type: string
+      depot:
+        required: false
+        default: ""
+        type: string
   workflow_dispatch:
     inputs:
       project_name:
@@ -76,26 +80,42 @@ jobs:
           rm -f /tmp/mega_get.log
           echo "Inputs count: $(find work/inputs -type f | wc -l)"
 
+      # Une scene refusee ne fait pas perdre les autres : elles sont enregistrees, puis le stage echoue a la fin.
       - name: Fabriquer les images des scenes (mode discret)
+        id: fabriquer
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: |
           python3 scripts/generer_images_scenes.py --scenes "private/scenes/$PROJECT_NAME" \
-            --inputs work/inputs --sortie work/stage1_images --scene-id "$SCENE_ID"
+            --inputs work/inputs --sortie work/stage1_images --scene-id "$SCENE_ID" \
+            || echo "incomplet=1" >> "$GITHUB_OUTPUT"
 
       - name: Valider resolution, ratio et integrite des images
         run: |
           python3 scripts/validate_images.py work/stage1_images "$ASPECT_RATIO"
 
       - name: Uploader vers Mega /stage1_images/ puis poser READY.json
+        env:
+          INCOMPLET: ${{ steps.fabriquer.outputs.incomplet }}
         run: |
           rclone copy work/stage1_images "mega:${PROJECT_NAME}/stage1_images" > /tmp/mega_put.log 2>&1 || { echo "ERR_MEGA_UPLOAD"; rm -f /tmp/mega_put.log; exit 1; }
           rm -f /tmp/mega_put.log
+          [ -z "$INCOMPLET" ] || { echo "Images reussies enregistrees, il en manque."; exit 0; }
           jq -n --arg p "$PROJECT_NAME" --arg r "$ASPECT_RATIO" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)"             '{project: $p, stage: "stage1_images", aspect_ratio: $r, completed_at: $t}' > /tmp/READY.json
           rclone copyto /tmp/READY.json "mega:${PROJECT_NAME}/stage1_images/READY.json" > /dev/null 2>&1
           rm -f /tmp/READY.json
           echo "Stage 1 complete."
+
+      # Petites copies pour la page de lancement, dans la fiche privee du projet. Un echec ici n'arrete pas la chaine.
+      - name: Envoyer les apercus a l'interface
+        if: inputs.depot != ''
+        continue-on-error: true
+        env:
+          DEPOT: ${{ inputs.depot }}
+          DEPOT_PRIVE: ${{ env.PRIVATE_REPO }}
+          JETON_PRIVE: ${{ secrets.AI_WORKFLOW_TOKEN }}
+        run: python3 scripts/publier_apercus.py work/stage1_images
 
       # Essai depuis une autre branche : copie dans le depot prive, pour controler le resultat.
       - name: Copie de controle (branches d'essai)
@@ -108,6 +128,12 @@ jobs:
               '{message:$m,branch:$b,content:$c}' > /tmp/envoi.json
             gh api -X PUT "repos/$PRIVATE_REPO/contents/essais/$PROJECT_NAME/$GITHUB_RUN_ID-$(basename "$f")" --input /tmp/envoi.json --silent
           done
+
+      - name: Signaler les images manquantes
+        if: steps.fabriquer.outputs.incomplet
+        run: |
+          echo "::error::ERR_IMAGES_MANQUANTES : voir les scenes en erreur plus haut. Les autres images sont sur MEGA."
+          exit 1
 
       - name: Nettoyage logs temporaires
         if: always()

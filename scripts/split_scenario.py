@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
 """Decoupe scenario.md en fichiers JSON par scene et brief voix off.
+
+Deux fichiers possibles par projet :
+- images.md, facultatif : le "prompt" de l'image de depart de chaque scene, et ses photos modeles
+  ("photo1: nom.png | ce qu'elle montre" en haut, puis "photos: 1, 3" dans une scene) ;
+- scenario.md : "visuel" (l'animation) et "voix". Sans images.md, "visuel" sert aussi a creer l'image.
+Les scenes des deux fichiers vont ensemble par leur numero.
+
 100% open source, leger, deterministe et discret (zero fuite dans les logs).
 """
 import argparse
@@ -52,6 +59,36 @@ def references_scene(meta: dict, demande: str) -> dict:
     return {**roles, **{f"modele{i}": n for i, n in enumerate(autres, 1)}}
 
 
+def photos_numerotees(meta: dict) -> dict:
+    """{numero: (nom, ce que la photo montre)}, d'apres les lignes "photo1: nom.png | description"."""
+    photos = {}
+    for cle, valeur in meta.items():
+        m = re.fullmatch(r"photo\s*(\d{1,2})", cle)
+        nom, _, description = valeur.partition("|")
+        if m and nom.strip():
+            photos[int(m.group(1))] = (nom_ressource(nom.strip()), description.strip())
+    return dict(sorted(photos.items()))
+
+
+def photos_scene(photos: dict, demande: str):
+    """(references, descriptions) des photos choisies ; toutes si la scene n'en choisit pas."""
+    if demande.lower() == "aucune":
+        return {}, {}
+    choix = [int(x) if x.strip().isdigit() else x.strip() for x in demande.split(",") if x.strip()] or list(photos)
+    references, descriptions = {}, {}
+    for n in dict.fromkeys(choix):
+        if n not in photos:
+            raise ValueError(f"photo {n}")
+        nom, description = photos[n]
+        # L'avatar garde son role : le stage 1 ajoute un gros plan du visage s'il reste de la place.
+        avatar = re.match(r"(l')?(avatar|personnage)\b", description.lower()) and "avatar" not in references
+        role = "avatar" if avatar else f"photo{n}"
+        references[role] = nom
+        if description:
+            descriptions[role] = description
+    return references, descriptions
+
+
 def parse_scenario(text: str):
     meta = {}
     scenes = []
@@ -71,6 +108,7 @@ def parse_scenario(text: str):
                 "voix": "",
                 "image": "",
                 "references": "",
+                "photos": "",
             }
             continue
         if current is None and ":" in line:
@@ -79,16 +117,25 @@ def parse_scenario(text: str):
         elif current is not None and ":" in line:
             k, v = line.split(":", 1)
             key = k.strip().lower()
-            if key in {"visuel", "voix", "image", "references"}:
+            key = "visuel" if key == "prompt" else key
+            if key in {"visuel", "voix", "image", "references", "photos"}:
                 current[key] = v.strip()
     if current:
         scenes.append(current)
     return meta, scenes
 
 
+def lire_fichier(chemin):
+    """(meta, scenes) ; vide si le fichier n'existe pas."""
+    return parse_scenario(Path(chemin).read_text(encoding="utf-8-sig")) if chemin and Path(chemin).is_file() else ({}, [])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", required=True)
+    ap.add_argument("--images", default="", help="images.md du projet, s'il existe")
+    ap.add_argument("--etape", default="complet", choices=["complet", "images", "videos"],
+                    help="images : le scenario est facultatif ; videos : les images sont deja sur MEGA")
     ap.add_argument("--private-dir", required=True)
     ap.add_argument("--project", required=True)
     ap.add_argument("--langue", required=True)
@@ -96,11 +143,17 @@ def main():
     args = ap.parse_args()
 
     scenario_path = Path(args.scenario)
-    if not scenario_path.is_file():
+    meta_images, scenes_images = lire_fichier(args.images)
+    images_seules = args.etape == "images" and bool(scenes_images)
+    if not scenario_path.is_file() and not images_seules:
         print(f"ERR_MISSING_SCENARIO:{scenario_path.name}", file=sys.stderr)
         sys.exit(1)
 
-    meta, scenes = parse_scenario(scenario_path.read_text(encoding="utf-8"))
+    meta, scenes = lire_fichier(scenario_path)
+    animations = {sc["ordre"]: sc["visuel"] for sc in scenes}
+    if images_seules:
+        scenes = scenes_images
+    prompts = {sc["ordre"]: sc for sc in scenes_images}
     if not scenes:
         print("ERR_NO_SCENES_FOUND", file=sys.stderr)
         sys.exit(1)
@@ -130,12 +183,26 @@ def main():
     for sc in scenes:
         num = f"{sc['ordre']:03d}"
         sid = sc["id"]
-        if not sc["visuel"] or not sc["voix"]:
+        source, meta_source = (prompts.get(sc["ordre"]), meta_images) if prompts else (sc, meta)
+        if source is None:
+            if args.etape != "videos":
+                print(f"ERR_PROMPT_IMAGE_ABSENT:{num}-{sid}", file=sys.stderr)
+                sys.exit(1)
+            source, meta_source = sc, meta
+        animation = animations.get(sc["ordre"]) or source["visuel"]
+        if not source["visuel"] or not sc["visuel"] or not (sc["voix"] or images_seules):
             print(f"ERR_INCOMPLETE_SCENE:{num}-{sid}", file=sys.stderr)
             sys.exit(1)
 
-        references = references_scene(meta, sc["references"])
-        if not sc["image"] and len(references) > PHOTOS_MAX:
+        references, descriptions = references_scene(meta_source, source["references"]), {}
+        photos = photos_numerotees(meta_source)
+        if photos and not source["references"]:
+            try:
+                references, descriptions = photos_scene(photos, source["photos"])
+            except ValueError as e:
+                print(f"ERR_PHOTO_INCONNUE:{num}-{sid}:{e}", file=sys.stderr)
+                sys.exit(1)
+        if args.etape != "videos" and not source["image"] and len(references) > PHOTOS_MAX:
             print(f"ERR_TROP_DE_PHOTOS:{num}-{sid}:{len(references)} photos, {PHOTOS_MAX} au plus", file=sys.stderr)
             sys.exit(1)
 
@@ -151,10 +218,11 @@ def main():
         scene_obj = {
             "ordre": sc["ordre"],
             "photo": f"images/{num}-{sid}.png",
-            "visuel": sc["visuel"],
-            "texte": consigne.format(visuel=sc["visuel"]),
-            "image_fournie": nom_ressource(sc["image"]),
+            "visuel": source["visuel"],
+            "texte": consigne.format(visuel=animation),
+            "image_fournie": nom_ressource(source["image"]),
             "references": references,
+            **({"descriptions": descriptions} if descriptions else {}),
             "graine": seed_hash,
             "largeur": w,
             "hauteur": h,
@@ -164,6 +232,11 @@ def main():
         (scenes_dir / f"{num}-{sid}.json").write_text(json.dumps(scene_obj, ensure_ascii=False, indent=2), encoding="utf-8")
         brief_scenes.append({"numero": num, "scene": f"{num}-{sid}", "texte": sc["voix"]})
         scene_ids.append(f"{num}-{sid}")
+
+    if images_seules:
+        # Pas encore de voix : le brief sera ecrit avec scenario.md, au lancement des videos.
+        print(json.dumps(scene_ids))
+        return
 
     qwen = dict(json.loads((priv / REGLAGES_VOIX).read_text(encoding="utf-8"))["qwen"])
     brief_obj = {

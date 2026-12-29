@@ -1,5 +1,5 @@
 import {
-  AUDIOS, IMAGES, LANGUES, FORMATS, ajouterPhoto, erreurFichier, erreurNom, extension, lireScenario, nettoyerNom, nomLibre, racine, retirerPhoto,
+  AUDIOS, IMAGES, LANGUES, FORMATS, MODES, ajouterPhoto, erreurFichier, erreurNom, estImages, extension, lireProjet, lireScenario, nettoyerNom, nomLibre, racine, retirerPhoto,
   trouver, verifierDepot,
 } from "./regles.js";
 
@@ -51,28 +51,34 @@ function envoyerFichier(chemin, fichier, progres) {
 /* État du projet en préparation */
 
 const vierge = () => ({
-  nom: "", existe: false, remplacer: false, texte: "", scenario: null, langue: "fr", format: "9:16",
+  nom: "", existe: false, remplacer: false, texte: "", images: "", lu: null, langue: "fr", format: "9:16", mode: "complet",
   photos: [], inconnues: [], audio: null, transcription: "", messages: [], occupe: false, envoi: null, depot: null, edition: null,
 });
 let etat = vierge();
+/** Le texte qui nomme les photos, lu par lireProjet : images.md s'il existe, sinon scenario.md, sinon rien. */
+const source = () => etat.lu?.[etat.lu.source] || null;
+const NOMS = { texte: "scenario.md", images: "images.md" };
+
 let suivi = null; // { id, donnees, erreur, edition }
 let vue = "nouvelle";
 let minuterie = 0;
 
 const BROUILLON = "brouillon-video";
 function garder() {
-  const { nom, texte, transcription, langue, format } = etat;
-  try { localStorage.setItem(BROUILLON, JSON.stringify({ nom, texte, transcription, langue, format })); } catch { /* stockage indisponible */ }
+  const { nom, texte, images, transcription, langue, format, mode } = etat;
+  try { localStorage.setItem(BROUILLON, JSON.stringify({ nom, texte, images, transcription, langue, format, mode })); } catch { /* stockage indisponible */ }
 }
 function oublier() { try { localStorage.removeItem(BROUILLON); } catch { /* stockage indisponible */ } }
 
 const audioNom = () => {
-  const base = etat.scenario?.voix ? etat.scenario.voix.replace(/\.[^.]*$/, "") : "voix_ref";
+  const voix = etat.lu?.texte?.voix;
+  const base = voix ? voix.replace(/\.[^.]*$/, "") : "voix_ref";
   return { audio: `${base}.${extension(etat.audio.name)}`, texte: `${base}.txt` };
 };
 
 /** Liste finale : { nom, taille, fichier }. */
 function fichiersAEnvoyer() {
+  if (etat.mode === "videos") return []; // Tout est déjà sur MEGA.
   const liste = etat.photos.map((p) => ({ nom: p.nom, taille: p.fichier.size, fichier: p.fichier }));
   if (etat.audio) {
     const n = audioNom();
@@ -102,41 +108,47 @@ async function choisirNom(texte) {
   etat.occupe = false;
 }
 
-/** Change les photos nommées dans le scénario, sans toucher à la langue ni au format choisis dans la page. */
-function reecrire(texte) {
-  const { langue, format } = etat;
-  choisirScenario(texte);
-  Object.assign(etat, { langue, format });
-  garder();
+/** Change les photos nommées dans le texte source, sans toucher à la langue ni au format choisis dans la page. */
+function reecrire(action) {
+  etat[etat.lu.source] = action(etat[etat.lu.source]);
+  relire();
 }
 
 /** Donne un rôle à une photo déposée : la page l'écrit dans le scénario. */
 function donnerRole(x, role) {
-  const attendue = etat.scenario.photos.find((a) => a.nom === role);
+  const attendue = etat.lu.photos.find((a) => a.nom === role);
   etat.inconnues = etat.inconnues.filter((y) => y !== x);
   liberer([x]);
   if (role === "retirer") return;
   if (attendue) { placerPhoto(x.fichier, attendue.nom); return; }
-  const nom = nomLibre(x.fichier.name, [...etat.scenario.photos, ...etat.photos].map((a) => a.nom));
+  const nom = nomLibre(x.fichier.name, [...etat.lu.photos, ...etat.photos].map((a) => a.nom));
   etat.photos.push({ nom, fichier: x.fichier, apercu: URL.createObjectURL(x.fichier) });
-  reecrire(ajouterPhoto(etat.texte, /^\d+$/.test(role) ? Number(role) : role, nom));
+  reecrire((t) => ajouterPhoto(t, /^\d+$/.test(role) ? Number(role) : role, nom));
 }
 
 /** Les photos sans rôle deviennent les images de départ des scènes libres, dans l'ordre de leurs noms. */
 function uneParScene() {
-  const libres = etat.scenario.scenes.filter((s) => !s.image).map((s) => s.ordre);
+  const libres = source().scenes.filter((s) => !s.image).map((s) => s.ordre);
   const photos = [...etat.inconnues].sort((a, b) => a.fichier.name.localeCompare(b.fichier.name, "fr", { numeric: true }));
   photos.slice(0, libres.length).forEach((x, i) => donnerRole(x, String(libres[i])));
 }
 
-function choisirScenario(texte) {
-  etat.texte = texte;
+/** cle : "texte" (scenario.md) ou "images" (images.md). */
+function choisirTexte(cle, texte) {
+  etat[cle] = texte;
   etat.edition = null;
-  etat.scenario = lireScenario(texte);
-  etat.langue = etat.scenario.langue || etat.langue;
-  etat.format = etat.scenario.format || etat.format;
+  const { langue, format } = lireScenario(texte);
+  etat.langue = langue || etat.langue;
+  etat.format = format || etat.format;
   etat.messages = [];
-  // Les photos déjà déposées sont replacées d'après le nouveau scénario.
+  if (cle === "images" && etat.mode === "videos") repondre("images.md sert à créer des images. Pour « Les vidéos seulement », il faut scenario.md.");
+  relire();
+}
+const recevoirProjet = (texte) => choisirTexte(estImages(texte) ? "images" : "texte", texte);
+
+function relire() {
+  etat.lu = etat.texte || etat.images ? lireProjet(etat) : null;
+  // Les photos déjà déposées sont replacées d'après le nouveau texte.
   const deja = [...etat.photos, ...etat.inconnues];
   liberer([...etat.photos, ...etat.inconnues]);
   etat.photos = []; etat.inconnues = [];
@@ -147,7 +159,7 @@ function choisirScenario(texte) {
 const liberer = (photos) => photos.forEach((p) => URL.revokeObjectURL(p.apercu));
 
 function deposerPhoto(fichier, nom = fichier.name.normalize("NFC")) {
-  const attendue = etat.scenario?.photos.find((p) => trouver(p.nom, [{ nom }]));
+  const attendue = etat.lu?.photos.find((p) => trouver(p.nom, [{ nom }]));
   if (attendue) placerPhoto(fichier, attendue.nom);
   else etat.inconnues.push({ fichier, apercu: URL.createObjectURL(fichier) });
 }
@@ -165,7 +177,7 @@ async function recevoirFichiers(fichiers, attendu) {
   etat.messages = [];
   for (const f of fichiers) {
     const type = extension(f.name);
-    if (type === "md" || (type === "txt" && /^##\s*\d/m.test(await f.text()))) { choisirScenario(await f.text()); continue; }
+    if (type === "md" || (type === "txt" && /^##\s*\d/m.test(await f.text()))) { recevoirProjet(await f.text()); continue; }
     const erreur = erreurFichier(f.name.replace(/[/\\:*?"<>|]/g, "-"), f.size);
     if (erreur) etat.messages.push(erreur);
     else if (type === "txt") etat.transcription = (await f.text()).replace(/^\ufeff/, "").trim();
@@ -178,9 +190,9 @@ async function recevoirFichiers(fichiers, attendu) {
 
 async function recevoirTexte(texte) {
   if (etat.envoi) return;
-  if (/^\s*##/m.test(texte)) choisirScenario(texte);
+  if (/^\s*##/m.test(texte)) recevoirProjet(texte);
   else if (!etat.nom) await choisirNom(texte);
-  else if (!etat.scenario) repondre("Je n'y trouve aucune scène. Collez le texte entier de scenario.md, avec les lignes « ## 01 - nom-de-scene ».");
+  else if (!etat.lu) repondre("Je n'y trouve aucune scène. Collez le texte entier du fichier, avec les lignes « ## 01 - nom-de-scene ».");
   else if (etat.audio && !etat.transcription) { etat.transcription = texte.trim(); garder(); }
   else repondre("Utilisez les boutons des cartes ci-dessus pour modifier le nom, le scénario ou les fichiers.");
   dessiner();
@@ -189,13 +201,13 @@ async function recevoirTexte(texte) {
 /* Envoi puis lancement */
 
 async function lancer() {
-  const { nom: projet, texte, langue, format, remplacer } = etat;
+  const { nom: projet, texte, images, langue, format, remplacer, mode } = etat;
   const fichiers = fichiersAEnvoyer();
   etat.messages = [];
   etat.envoi = { nom: "Vérification", part: 0 };
   dessiner();
   try {
-    if (!etat.depot) etat.depot = await api("POST", "/depots", { projet, texte, langue, format, remplacer, fichiers: fichiers.map(({ nom, taille }) => ({ nom, taille })) });
+    if (!etat.depot) etat.depot = await api("POST", "/depots", { projet, texte, images, langue, format, remplacer, mode, fichiers: fichiers.map(({ nom, taille }) => ({ nom, taille })) });
     const { id, fiche } = etat.depot;
     const total = fichiers.reduce((s, f) => s + f.taille, 0) || 1;
     let faits = 0;
@@ -207,7 +219,7 @@ async function lancer() {
       faits += f.taille;
     }
     etat.envoi = { nom: "Lancement", part: 1 }; dessinerEnvoi();
-    await api("POST", `/depots/${id}/lancer`, { texte });
+    await api("POST", `/depots/${id}/lancer`, { texte, images });
     liberer([...etat.photos, ...etat.inconnues]);
     etat = vierge();
     oublier();
@@ -245,7 +257,7 @@ async function actualiser() {
   if (suivi !== courant || vue !== "suivi") return;
   dessiner();
   const e = courant.donnees?.etat;
-  if (e !== "fini" && e !== "echec" && e !== "depot") minuterie = setTimeout(actualiser, e === "copie" ? 5000 : 30000);
+  if (!["fini", "echec", "depot", "images"].includes(e)) minuterie = setTimeout(actualiser, e === "copie" ? 5000 : 30000);
 }
 
 /* Affichage */
@@ -264,6 +276,13 @@ function choisirFichier(accept, multiple, attendu) {
 }
 const OPTIONS_LANGUE = LANGUES.map((l) => [l, { fr: "Français", en: "Anglais" }[l]]);
 const OPTIONS_FORMAT = FORMATS.map((f) => [f, { "9:16": "9:16 vertical", "16:9": "16:9 horizontal" }[f]]);
+const TITRES_MODE = { images: "Les images seulement", videos: "Les vidéos, avec les images déjà sur MEGA", complet: "Tout, des images à la vidéo finale" };
+const AIDES_MODE = {
+  images: "Avec images.md et vos photos. La chaîne s'arrête après les images : vous les regardez, puis vous lancez les vidéos.",
+  videos: "Avec scenario.md et le même nom de projet. Animation, voix et montage.",
+  complet: "Avec scenario.md, vos photos et, si vous voulez, images.md. Aucune pause.",
+};
+const OPTIONS_MODE = MODES.map((m) => [m, TITRES_MODE[m]]);
 const TYPES_PHOTO = "image/png,image/jpeg,image/webp";
 const TYPES_AUDIO = AUDIOS.map((a) => `.${a}`).join(",") + ",audio/*";
 
@@ -271,10 +290,16 @@ function vueNouvelle() {
   const fil = [bot(p("Quel est le nom du projet ? Il servira pour le dossier GitHub et pour le dossier MEGA."))];
   if (etat.nom) fil.push(moi(el("strong", {}, etat.nom), !etat.envoi && bouton("Modifier", modifier(() => { etat.nom = ""; etat.existe = false; }), { className: "lien" })));
 
-  if (etat.nom || etat.scenario) fil.push(bot(p("Collez le texte de scenario.md, ou joignez le fichier.")));
-  if (etat.scenario) fil.push(carteScenario());
-  if (etat.scenario && !etat.scenario.erreurs.length && !etat.edition) {
-    fil.push(carteFichiers());
+  if (etat.nom || etat.lu) fil.push(carteMode(), bot(p({
+    images: "Collez images.md : un « prompt » par scène. Vous pouvez aussi joindre le fichier.",
+    videos: `Collez scenario.md : « visuel » décrit l'animation, « voix » le texte dit. Chaque scène utilise l'image de MEGA qui porte son numéro.`,
+    complet: "Collez scenario.md. Pour décrire les images à part, collez aussi images.md.",
+  }[etat.mode])));
+  if (etat.images && etat.mode !== "videos") fil.push(carteTexte("images"));
+  if (etat.texte) fil.push(carteTexte("texte"));
+  const pret = etat.mode === "images" ? source() : etat.lu?.texte;
+  if (pret && !etat.lu.erreurs.length && !etat.edition) {
+    if (etat.mode !== "videos") fil.push(carteFichiers());
     if (etat.nom) fil.push(carteLancement());
     else fil.push(bot(p("Il manque encore le nom du projet.")));
   }
@@ -283,36 +308,46 @@ function vueNouvelle() {
   return fil;
 }
 
-/** Zone de texte du scénario, avec les erreurs mises à jour pendant la frappe. */
-function editeurScenario(edition, changement) {
+function carteMode() {
+  return carte(el("h2", {}, "Que voulez-vous lancer ?"), MODES.map((m) => el("label", { className: "coche" },
+    el("input", { type: "radio", name: "mode", checked: etat.mode === m, disabled: Boolean(etat.envoi), onchange: modifier(() => { etat.mode = m; etat.messages = []; relire(); }) }),
+    el("span", {}, TITRES_MODE[m], el("small", { className: "doux" }, AIDES_MODE[m])))));
+}
+
+/** Zone de texte d'un fichier, avec les erreurs mises à jour pendant la frappe. */
+function editeur(edition, cle, changement) {
   const retour = el("div", { className: "champ" });
   const verifier = () => {
-    const s = lireScenario(edition.texte);
+    const lu = lireProjet(edition), s = lu[cle];
+    changement?.(lu);
+    if (!s) { retour.replaceChildren(p(cle === "images" ? "Facultatif : sans images.md, « visuel » sert aussi à créer l'image." : "Vide.", "doux")); return; }
     retour.replaceChildren(
       s.erreurs.length ? el("ul", { className: "erreur" }, s.erreurs.map((e) => el("li", {}, e))) : p(`${s.scenes.length} scène${s.scenes.length > 1 ? "s" : ""}, aucune erreur.`, "doux"),
       ...(s.alertes.length ? [el("ul", { className: "alerte" }, s.alertes.map((e) => el("li", {}, e)))] : []));
-    changement?.(s);
   };
-  const zone = el("textarea", { className: "scenario", ariaLabel: "Texte de scenario.md", spellcheck: false, value: edition.texte,
-    oninput: (e) => { edition.texte = e.target.value; verifier(); } });
+  const zone = el("textarea", { className: "scenario", ariaLabel: `Texte de ${NOMS[cle]}`, spellcheck: false, value: edition[cle],
+    oninput: (e) => { edition[cle] = e.target.value; verifier(); } });
   verifier();
   return [zone, retour];
 }
 
-function carteScenario() {
-  const s = etat.scenario;
-  if (etat.edition) {
-    return carte(el("h2", {}, "Modifier scenario.md"), editeurScenario(etat.edition),
+function carteTexte(cle) {
+  const s = etat.lu[cle], nom = NOMS[cle], croises = etat.lu.erreurs.filter((e) => cle === "texte" && !["texte", "images"].some((c) => etat.lu[c]?.erreurs.some((x) => e.endsWith(x))));
+  if (etat.edition?.cle === cle) {
+    return carte(el("h2", {}, `Modifier ${nom}`), editeur(etat.edition, cle),
       el("div", { className: "actions" },
-        bouton("Valider", modifier(() => choisirScenario(etat.edition.texte)), { className: "principal" }),
+        bouton("Valider", modifier(() => choisirTexte(cle, etat.edition[cle])), { className: "principal" }),
         bouton("Annuler", () => { etat.edition = null; dessiner(); })));
   }
   return carte(
-    el("h2", {}, s.erreurs.length ? "scenario.md : à corriger" : `scenario.md : ${s.scenes.length} scène${s.scenes.length > 1 ? "s" : ""}`),
+    el("h2", {}, s.erreurs.length ? `${nom} : à corriger` : `${nom} : ${s.scenes.length} scène${s.scenes.length > 1 ? "s" : ""}`),
     s.erreurs.length ? el("ul", { className: "erreur" }, s.erreurs.map((e) => el("li", {}, e))) : p(s.scenes.map((x) => x.id).join(", "), "doux"),
     s.alertes.length > 0 && el("ul", { className: "alerte" }, s.alertes.map((e) => el("li", {}, e))),
-    s.projet && etat.nom && s.projet !== etat.nom && p(`Le scénario indique « ${s.projet} ». C'est « ${etat.nom} » qui sera utilisé.`, "doux"),
-    !etat.envoi && el("div", { className: "actions" }, bouton("Modifier", () => { etat.edition = { texte: etat.texte }; dessiner(); })),
+    croises.length > 0 && el("ul", { className: "erreur" }, croises.map((e) => el("li", {}, e))),
+    s.projet && etat.nom && s.projet !== etat.nom && p(`Le fichier indique « ${s.projet} ». C'est « ${etat.nom} » qui sera utilisé.`, "doux"),
+    !etat.envoi && el("div", { className: "actions" },
+      bouton("Modifier", () => { etat.edition = { cle, texte: etat.texte, images: etat.images, mode: etat.mode }; dessiner(); }),
+      bouton("Retirer", modifier(() => { etat[cle] = ""; relire(); }), { ariaLabel: `Retirer ${nom}` })),
   );
 }
 
@@ -327,7 +362,7 @@ function resumePhotos(s) {
 }
 
 function carteFichiers() {
-  const s = etat.scenario;
+  const s = source();
   const lignes = s.photos.map((attendue) => {
     const photo = trouver(attendue.nom, etat.photos) && etat.photos.find((x) => x.nom === trouver(attendue.nom, etat.photos).nom);
     return el("div", { className: "ligne" },
@@ -338,7 +373,7 @@ function carteFichiers() {
         bouton(photo ? "Retirer" : "Sans photo", modifier(() => {
           liberer(etat.photos.filter((x) => x === photo));
           etat.photos = etat.photos.filter((x) => x !== photo);
-          reecrire(retirerPhoto(etat.texte, attendue.nom));
+          reecrire((t) => retirerPhoto(t, attendue.nom));
         }), { ariaLabel: `${photo ? "Retirer" : "Se passer de"} ${attendue.nom}` })));
   });
   const manquantes = s.photos.filter((a) => !trouver(a.nom, etat.photos));
@@ -350,7 +385,7 @@ function carteFichiers() {
     }) },
     el("option", { value: "", disabled: true, selected: true }, "C'est…"),
     manquantes.map((a) => el("option", { value: a.nom }, a.nom)),
-    !s.meta.avatar && el("option", { value: "avatar" }, "Le personnage"),
+    !Object.values(s.scenes).some((x) => x.modeles.avatar) && el("option", { value: "avatar" }, "Le personnage"),
     !s.meta.produit && el("option", { value: "produit" }, "Le produit"),
     el("option", { value: "modele" }, "Un modèle, toutes les scènes"),
     s.scenes.filter((sc) => !sc.image).map((sc) => el("option", { value: String(sc.ordre) }, `Image de départ, scène ${sc.ordre}`)),
@@ -374,8 +409,8 @@ function carteFichiers() {
 }
 
 function blocages() {
-  const { nom: projet, texte, langue, format } = etat;
-  const erreurs = verifierDepot({ projet, texte, langue, format, fichiers: fichiersAEnvoyer().map(({ nom, taille }) => ({ nom, taille })) });
+  const { nom: projet, texte, images, mode, langue, format } = etat;
+  const erreurs = verifierDepot({ projet, texte, images, mode, langue, format, fichiers: fichiersAEnvoyer().map(({ nom, taille }) => ({ nom, taille })) });
   if (etat.existe && !etat.remplacer) erreurs.push("Ce projet existe déjà : changez le nom, ou cochez la case de remplacement.");
   return erreurs;
 }
@@ -391,7 +426,8 @@ function carteLancement() {
       choix("Format", "format", OPTIONS_FORMAT)),
     etat.existe && el("label", { className: "coche" },
       el("input", { type: "checkbox", checked: etat.remplacer, disabled: Boolean(etat.envoi), onchange: modifier((e) => { etat.remplacer = e.target.checked; }) }),
-      el("span", {}, `Le projet ${etat.nom} existe déjà. Remplacer son scénario, et les fichiers du même nom sur MEGA.`)),
+      el("span", {}, etat.mode === "videos" ? `Le projet ${etat.nom} existe déjà. Remplacer son scénario. Ses images sur MEGA sont gardées.`
+        : `Le projet ${etat.nom} existe déjà. Remplacer ses textes, et les fichiers du même nom sur MEGA.`)),
     el("div", { id: "lancement" }));
   remplirLancement(c.querySelector("#lancement"));
   return c;
@@ -422,6 +458,19 @@ function vueSuivi() {
   const titres = {
     depot: "L'envoi n'est pas terminé.", copie: "Copie vers MEGA en cours.", echec: "Arrêté.",
     encours: "La chaîne tourne. Vous pouvez fermer cette page, elle continue sans vous.", fini: "La vidéo est prête.",
+    images: "Les images sont prêtes, ici et sur MEGA. Regardez-les, puis lancez les vidéos.",
+  };
+  const editer = (mode) => async (e) => {
+    e.target.disabled = true;
+    const courant = suivi;
+    try { courant.edition = await api("GET", `/depots/${courant.id}/scenario`); if (mode) courant.edition.mode = mode; courant.erreur = ""; } catch (x) { courant.erreur = x.message; }
+    dessiner();
+  };
+  const agir = (chemin) => async (e) => {
+    e.target.disabled = true;
+    const courant = suivi;
+    try { await api("POST", `/depots/${courant.id}/${chemin}`, {}); courant.erreur = ""; } catch (x) { courant.erreur = x.message; dessiner(); return; }
+    actualiser();
   };
   return [carte(
     el("h2", {}, d.projet),
@@ -431,19 +480,24 @@ function vueSuivi() {
       el("span", {}, e.nom, e.detail && el("small", {}, e.detail))))),
     d.erreur && p(d.erreur, "erreur"),
     suivi.erreur && p(suivi.erreur, "erreur"),
+    d.images?.some((i) => i.version) && el("div", { className: "apercus" }, d.images.map((i) => {
+      const adresse = `/api/depots/${suivi.id}/images/${i.scene}?v=${i.version}`;
+      return el("figure", {},
+        i.version ? el("a", { href: adresse, target: "_blank", rel: "noreferrer" }, el("img", { src: adresse, alt: `Image de la scène ${i.scene}`, loading: "lazy" }))
+          : el("span", { className: "vide" }, d.etat === "encours" ? "En attente" : "Manquante"),
+        el("figcaption", {}, i.scene));
+    })),
+    d.animable && p("Pour changer une image, modifiez son texte : seules les scènes modifiées sont refaites.", "doux"),
     d.etat === "fini" && p(`Sur MEGA : ${d.projet}/stage4_output/final.mp4`),
     el("div", { className: "actions" },
+      d.animable && bouton(d.sansScenario ? "Ajouter le scénario et lancer les vidéos" : "Lancer les vidéos", d.sansScenario ? editer("videos") : agir("animer"), { className: "principal" }),
+      d.completable && bouton("Réessayer les images manquantes", agir("images"), { className: "principal" }),
       d.relance && bouton("Réessayer la copie", async (e) => {
         e.target.disabled = true;
         try { await api("POST", `/depots/${suivi.id}/lancer`, {}); } catch (x) { suivi.erreur = x.message; dessiner(); return; }
         actualiser();
       }, { className: "principal" }),
-      d.modifiable && bouton("Modifier le scénario", async (e) => {
-        e.target.disabled = true;
-        const courant = suivi;
-        try { courant.edition = await api("GET", `/depots/${courant.id}/scenario`); courant.erreur = ""; } catch (x) { courant.erreur = x.message; }
-        dessiner();
-      }),
+      d.modifiable && bouton("Modifier et relancer", editer()),
       (d.relance || d.etat === "depot") && bouton("Supprimer ce dépôt", async () => {
         try { await api("DELETE", `/depots/${suivi.id}`); ouvrirListe(); } catch (x) { suivi.erreur = x.message; dessiner(); }
       }),
@@ -454,7 +508,7 @@ function vueSuivi() {
 function carteModification(d) {
   const e = suivi.edition, courant = suivi;
   const choix = (nom, cle, valeurs) => el("label", { className: "champ" }, nom,
-    el("select", { onchange: (x) => { e[cle] = x.target.value; } }, valeurs.map(([v, t]) => el("option", { value: v, selected: e[cle] === v }, t))));
+    el("select", { onchange: (x) => { e[cle] = x.target.value; dessiner(); } }, valeurs.map(([v, t]) => el("option", { value: v, selected: e[cle] === v }, t))));
   const envoyer = bouton("Enregistrer et relancer", async () => {
     envoyer.disabled = true;
     e.projet = nettoyerNom(e.projet);
@@ -465,15 +519,25 @@ function carteModification(d) {
       await actualiser();
     } catch (x) { courant.erreur = [x.message, ...(x.erreurs || []).slice(1)].join(" "); dessiner(); }
   }, { className: "principal" });
+  const surveiller = (lu) => { envoyer.disabled = lu.erreurs.length > 0; };
   return carte(
     el("h2", {}, `Modifier ${d.projet}`),
     el("label", { className: "champ" }, "Nom du projet",
       el("input", { value: e.projet, disabled: d.lance, oninput: (x) => { e.projet = x.target.value; } })),
     d.lance && p("Le nom ne change plus : le dossier de ce projet existe déjà sur MEGA.", "doux"),
     el("div", { className: "choix" },
-      choix("Langue de la voix", "langue", OPTIONS_LANGUE), choix("Format", "format", OPTIONS_FORMAT)),
-    editeurScenario(e, (s) => { envoyer.disabled = s.erreurs.length > 0; }),
-    p("Les photos et la voix déjà déposées sont réutilisées. Vous pouvez retirer une photo du texte, mais pas en ajouter une nouvelle : pour cela, créez un nouveau projet.", "doux"),
+      choix("Langue de la voix", "langue", OPTIONS_LANGUE), choix("Format", "format", OPTIONS_FORMAT),
+      choix("Lancer", "mode", OPTIONS_MODE.filter(([m]) => !e.surMega || m === "videos"))),
+    p({
+      images: "Seules les images des scènes modifiées ou manquantes sont refaites.",
+      videos: "Aucune image n'est refaite : celles de MEGA sont animées avec ce scénario.",
+      complet: "Toutes les images et toutes les vidéos sont refaites.",
+    }[e.mode], "doux"),
+    e.mode !== "videos" && el("h2", {}, "images.md : les prompts des images"),
+    e.mode !== "videos" && editeur(e, "images", surveiller),
+    (e.mode !== "images" || !e.images) && el("h2", {}, "scenario.md : l'animation et les voix"),
+    (e.mode !== "images" || !e.images) && editeur(e, "texte", surveiller),
+    e.mode !== "videos" && p("Les photos et la voix déjà déposées sont réutilisées. Vous pouvez retirer une photo du texte, mais pas en ajouter une nouvelle : pour cela, créez un nouveau projet.", "doux"),
     courant.erreur && el("p", { className: "erreur", role: "alert" }, courant.erreur),
     el("div", { className: "actions" }, envoyer, bouton("Annuler", () => { courant.edition = null; courant.erreur = ""; dessiner(); })));
 }
@@ -505,10 +569,10 @@ function dessiner() {
   $("saisie").hidden = vue !== "nouvelle";
   $("envoyer").disabled = etat.occupe || Boolean(etat.envoi);
   $("joindre").disabled = Boolean(etat.envoi);
-  $("texte").placeholder = !etat.nom ? "Nom du projet" : !etat.scenario ? "Collez scenario.md ici"
-    : etat.scenario.erreurs.length ? "Collez le scénario corrigé" : etat.audio && !etat.transcription ? "Collez la transcription" : "Votre message";
+  $("texte").placeholder = !etat.nom ? "Nom du projet" : !etat.lu ? `Collez ${etat.mode === "images" ? "images.md" : "scenario.md"} ici`
+    : etat.lu.erreurs.length ? "Collez le texte manquant ou corrigé" : etat.audio && !etat.transcription ? "Collez la transcription" : "Votre message";
   // On descend seulement quand une nouvelle étape apparaît, pas à chaque petit changement.
-  const etape = `${vue}|${etat.nom}|${etat.texte.length}|${etat.messages.join()}`;
+  const etape = `${vue}|${etat.nom}|${etat.texte.length}|${etat.images.length}|${etat.messages.join()}`;
   fil.scrollTop = etape !== derniereVue && vue === "nouvelle" ? fil.scrollHeight : bas;
   derniereVue = etape;
   if (actif === "transcription") $("transcription")?.focus();
@@ -571,7 +635,9 @@ try {
   const b = JSON.parse(localStorage.getItem(BROUILLON) || "null");
   if (b) {
     etat.transcription = b.transcription || "";
-    if (b.texte) choisirScenario(b.texte);
+    if (MODES.includes(b.mode)) etat.mode = b.mode;
+    if (b.texte) choisirTexte("texte", b.texte);
+    if (b.images && etat.mode !== "videos") choisirTexte("images", b.images);
     if (LANGUES.includes(b.langue)) etat.langue = b.langue;
     if (FORMATS.includes(b.format)) etat.format = b.format;
     if (b.nom) etat.nomBrouillon = b.nom;
