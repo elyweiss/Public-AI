@@ -65,13 +65,14 @@ export function resumer(fiche, copie, superviseur, taches, pieces = []) {
     { nom: "Fichiers copiés sur MEGA et vérifiés", etat: "attente", detail: "" },
     ...etapesDuMode(fiche.mode, taches, superviseur),
   ];
-  if (fiche.surMega) etapes[1].nom = "Dossier du projet déjà sur MEGA";
+  if (fiche.images_mega === "fournies") etapes[3].nom = "Stage 1 : vos images, mises au format";
+  if (fiche.surMega && !fiche.copie) etapes[1].nom = "Dossier du projet déjà sur MEGA";
   const lien = (e) => e?.html_url || "";
   if (fiche.superviseur) {
     etapes[1].etat = "ok";
     const fini = superviseur?.status === "completed";
     const prets = apercus(pieces);
-    const images = (fiche.scenes || []).map((scene) => ({ scene, version: prets.find((a) => a.scene === scene)?.id || null }));
+    const images = (fiche.scenes || []).map((scene) => ({ scene, version: (prets.find((a) => a.scene === scene) || prets.find((a) => a.scene.slice(0, 3) === scene.slice(0, 3)))?.id || null }));
     const manquantes = images.filter((i) => !i.version).map((i) => i.scene);
     const planPret = etapes[2].etat === "ok", completes = images.length > 0 && !manquantes.length;
     const reussi = superviseur?.conclusion === "success";
@@ -80,23 +81,20 @@ export function resumer(fiche, copie, superviseur, taches, pieces = []) {
       etat, etapes, images, lien: lien(superviseur), modifiable: fini,
       sansScenario: fiche.animation === false,
       animable: fini && etat !== "fini" && planPret && completes,
-      // En mode complet, un aperçu perdu n'explique pas un échec venu après le stage 1.
-      completable: fini && etat === "echec" && planPret && images.length > 0 && !completes && (fiche.mode === "images" || etapes[3].etat === "echec"),
     };
     if (fiche.mode === "videos" && etapes[3].etat === "echec") {
-      return { ...commun, erreur: `Une image manque dans ${fiche.projet}/stage1_images sur MEGA, ou MEGA ne répond pas. Chaque scène a besoin d'une image PNG avec son numéro, par exemple 001-nom-de-scene.png. Vérifiez le dossier et le nom du projet, puis relancez.` };
+      return { ...commun, erreur: `Une image manque dans ${fiche.projet}/stage1_images sur MEGA, ou MEGA ne répond pas. Choisissez l'image de chaque scène avec « Modifier ce projet ».` };
     }
-    if (commun.completable) {
-      if (reussi) return { ...commun, erreur: `Aperçu non reçu : ${manquantes.join(", ")}. Réessayez les images manquantes.` };
-      return { ...commun, erreur: `Image manquante : ${manquantes.join(", ")}. Le filtre de Cloudflare refuse parfois une image à tort. Réessayez, ou changez le « visuel » de cette scène. Les autres images sont gardées.` };
+    if (fiche.mode === "images" && etat === "echec" && planPret && manquantes.length) {
+      return { ...commun, erreur: `Image manquante : ${manquantes.join(", ")}. Choisissez-la avec « Modifier ce projet ».` };
     }
     return { ...commun, erreur: etat === "echec" ? "Une étape de la chaîne a échoué. Ouvrez le détail sur GitHub, puis « Re-run failed jobs » pour reprendre à cette étape. Si le scénario est en cause, modifiez-le ici." : "" };
   }
-  if (!fiche.copie) return { etat: "depot", etapes, lien: "", erreur: "" };
+  if (!fiche.copie) return { etat: "depot", supprimable: !fiche.dossier, etapes, lien: "", erreur: "" };
   if (copie?.status !== "completed") {
     etapes[1].etat = "encours";
     return { etat: "copie", etapes, lien: lien(copie), erreur: "" };
   }
   etapes[1].etat = "echec";
-  return { etat: "echec", etapes, lien: lien(copie), relance: true, modifiable: true, erreur: fiche.erreur || "La copie vers MEGA s'est arrêtée. La chaîne n'a pas été lancée." };
+  return { etat: "echec", etapes, lien: lien(copie), relance: true, supprimable: !fiche.dossier, modifiable: true, erreur: fiche.erreur || "La copie vers MEGA s'est arrêtée. La chaîne n'a pas été lancée." };
 }

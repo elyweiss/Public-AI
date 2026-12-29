@@ -1,10 +1,10 @@
 # Interface de lancement des vidéos
 
-Une page protégée par mot de passe. On donne le nom du projet une fois, on colle `scenario.md`, on dépose les photos et la voix, puis « Vérifier et lancer ».
+Une page protégée par mot de passe. On donne le nom du projet une fois, on colle `scenario.md`, on choisit une image par scène et, si l'on veut, une voix à cloner, puis « Vérifier et lancer ».
 
 ## Ce qui se passe
 
-1. **Vérification**, avant tout envoi : titres de scènes, champs `visuel` et `voix`, photos nommées dans le scénario, transcription de l'audio.
+1. **Vérification**, avant tout envoi : titres de scènes, champs `visuel` et `voix`, une image par scène, transcription de l'audio.
 2. **Dépôt temporaire** : les fichiers sont joints à un brouillon de release dans `Private-Ai`, invisible du public.
 3. **GitHub** : `projets/<projet>/scenario.md` est créé dans `Private-Ai`.
 4. **MEGA** : le workflow `importer-projet.yml` copie les fichiers dans `<projet>/inputs/`, puis compare les noms et les tailles.
@@ -28,64 +28,40 @@ Relancer ce workflow après un changement de mot de passe, de jeton ou de code. 
 
 `node outils/fichier-unique.mjs worker.js` fabrique un seul fichier à coller dans l'éditeur Cloudflare (Workers & Pages, Create Worker, Edit code). Les étapes 2 et 3 sont alors inutiles : ajouter dans Settings, Variables and Secrets, deux secrets `JETON_GITHUB` (la valeur de `AI_WORKFLOW_TOKEN`) et `MOT_DE_PASSE`. Recoller le fichier après chaque changement de code.
 
-## Photos : plusieurs, une seule ou aucune
+## Une image et un texte par scène
 
-Aucune photo n'est obligatoire. Chaque scène suit la première règle qui lui correspond :
-
-| Dans le scénario | Image de départ de la scène |
-|---|---|
-| `image: photo.png` dans la scène | votre photo, recadrée |
-| `avatar:`, `produit:` ou `references: a.png, b.png` en haut | créée d'après ces photos et le texte `visuel` |
-| `references: b.png` dans la scène | créée d'après ces seules photos |
-| `references: aucune` dans la scène, ou aucune photo nommée | créée à partir du texte `visuel` seul |
-
-Quatre photos modèles au plus par image. La page écrit ces lignes elle-même quand on donne un rôle à une photo, et « Sans photo » les retire.
-
-## Trois lancements
-
-| Choix | À fournir | Ce qui tourne |
-|---|---|---|
-| **Les images seulement** | `images.md` et les photos | copie sur GitHub et MEGA, puis stages 0 et 1 |
-| **Les vidéos, avec les images déjà sur MEGA** | le même nom de projet et `scenario.md` | stage 0, puis stages 2 à 4 |
-| **Tout** | `scenario.md`, les photos et, si l'on veut, `images.md` | stages 0 à 4 |
-
-Un seul workflow les pilote : `supervisor.yml`. `stop_after_stage=images` arrête après les images, `scene_id=aucune` garde celles de MEGA.
-
-Après « Les images seulement », « Mes vidéos » montre les images. « Lancer les vidéos » continue avec elles, et demande `scenario.md` s'il n'est pas encore là. Si Cloudflare refuse une image, les autres sont gardées, et « Réessayer les images manquantes » ne refait que celle-là.
-
-Pour les vidéos, chaque scène prend l'image de `<projet>/stage1_images` qui porte son nom (`001-entree.png`), sinon la seule qui porte son numéro (`001.png`, `001-autre-nom.png`). S'il en manque une, rien n'est calculé.
-
-Les images en taille réelle restent sur MEGA. La page montre des copies réduites, jointes au brouillon de release du projet par `scripts/publier_apercus.py`. Elle n'a pas de copies pour les images créées avant cette option.
-
-## Deux fichiers : images.md et scenario.md
-
-`images.md` sert à créer les images, avec les photos et ce que chacune montre :
+Chaque scène part d'une image que l'on choisit dans la page. Wan 2.2 l'anime en suivant `visuel`, et la voix dit `voix`. Rien n'est propre à un produit, et aucune image n'est créée : Cloudflare ne sert plus qu'à héberger la page.
 
 ```text
 projet: mon-projet
+langue: fr
 format: 9:16
-photo1: homme.png | avatar, le personnage principal
-photo2: sac-face.jpeg | le sac vu de face
-photo3: sac-dos.jpeg | le dos du sac, avec ses aimants
 
 ## 01 - arrivee
-photos: 1, 2
-prompt: L'avatar entre dans la salle, le sac en bandoulière.
+visuel: L'avatar marche lentement vers la caméra.
+voix: J'arrive à la salle.
 ```
 
-- `photos:` choisit les photos de la scène, quatre au plus. Sans cette ligne, toutes servent ; `photos: aucune` n'en prend aucune.
-- La photo dont la description commence par « avatar » ou « personnage » est celle du personnage. Avec trois photos ou moins, un gros plan du visage est ajouté si elle est en pied.
-- `image: photo.png` dans une scène utilise cette photo comme image de départ.
+- « Choisir toutes les images » les range par le numéro ou le nom de scène écrit dans le nom du fichier, puis dans l'ordre pour les scènes libres.
+- La page renomme chaque image (`001-arrivee.png`) et écrit `image:` dans la scène. Le stage 1 la recadre au format de la vidéo, sans la redessiner.
+- Le lancement est bloqué tant qu'une scène n'a pas d'image.
+- Caméra fixe par défaut. Un mouvement écrit dans `visuel` (zoom, travelling, panoramique, « la caméra recule ») lève cette consigne.
 
-`scenario.md` garde son format : `visuel` décrit l'animation, `voix` le texte dit. Les deux fichiers vont ensemble par le numéro des scènes. Sans `images.md`, `visuel` sert aussi à créer l'image, comme avant.
+## Voix
+
+Français, anglais, ou arabe. L'audio à cloner est facultatif, avec sa transcription exacte ; sinon la voix habituelle est utilisée. L'arabe est un essai : Qwen3-TTS ne le prend pas officiellement en charge, la langue lui est donnée en « Auto ».
 
 Le nouveau `worker.js` se colle **après** la fusion sur `main` : il utilise les nouveaux champs de Supervisor.
 
 ## Modifier un projet
 
-- **Avant l'envoi :** « Modifier » sur le nom ou sur `scenario.md`.
-- **Après :** « Mes vidéos », ouvrir le projet, « Modifier et relancer ». Possible quand rien ne tourne. Les fichiers déjà déposés sont réutilisés, et le projet est relancé selon le choix fait. Pour les images, seules les scènes modifiées ou manquantes sont refaites.
+- **Avant l'envoi :** « Modifier » sur le nom, « Modifier le texte » sur `scenario.md`.
+- **Après :** « Mes vidéos », ouvrir le projet, « Modifier ce projet ». Possible quand rien ne tourne. On peut changer le texte, l'image d'une scène ou la voix. Un nouveau fichier reçoit un nouveau nom : rien n'est remplacé dans `inputs` sur MEGA.
+- Seules les vidéos dont l'image ou l'animation a changé sont recalculées.
+- Les anciens projets gardent leurs images déjà sur MEGA.
 - Le nom peut changer tant que la chaîne n'a pas été lancée. Ensuite, son dossier MEGA existe et le nom est fixe.
+
+Pour Supervisor, `scene_id=fournies` prend les images nommées par `image:` et garde les autres images de MEGA ; `scene_id=aucune` les garde toutes.
 
 ## Limites
 

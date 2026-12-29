@@ -55,7 +55,7 @@ jobs:
 
       - name: Installer dependances systeme & Remotion
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg
+          sudo apt-get update -qq && sudo apt-get install -y -qq jq ffmpeg fonts-noto-core
           cd remotion && npm ci --silent
           npx remotion browser ensure --chrome-mode=headless-shell
 

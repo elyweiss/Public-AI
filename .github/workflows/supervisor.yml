@@ -14,11 +14,11 @@ on:
         default: ""
         type: string
       langue:
-        description: "Langue cible de la voix off (fr, en)"
+        description: "Langue cible de la voix off (fr, en, ar)"
         required: true
         default: "fr"
         type: choice
-        options: ["fr", "en"]
+        options: ["fr", "en", "ar"]
       aspect_ratio:
         description: "Format cible"
         required: true
@@ -32,7 +32,7 @@ on:
         type: choice
         options: ["plan", "images", "voix", "videos", "montage"]
       scene_id:
-        description: "ID de scene specifique, 'all', ou 'aucune' (garder les images deja sur MEGA)"
+        description: "ID de scene, 'all', 'fournies' (images choisies avec image:) ou 'aucune' (garder celles de MEGA)"
         required: false
         default: "all"
         type: string
@@ -60,7 +60,7 @@ jobs:
       scenario_path: ${{ inputs.scenario_path }}
       langue: ${{ inputs.langue }}
       aspect_ratio: ${{ inputs.aspect_ratio }}
-      etape: ${{ inputs.stop_after_stage == 'images' && 'images' || inputs.scene_id == 'aucune' && 'videos' || 'complet' }}
+      etape: ${{ inputs.stop_after_stage == 'images' && 'images' || (inputs.scene_id == 'aucune' || inputs.scene_id == 'fournies') && 'videos' || 'complet' }}
     secrets: inherit
 
   # scene_id "aucune" : aucune image a creer, elles sont deja sur MEGA.
@@ -82,7 +82,7 @@ jobs:
     uses: ./.github/workflows/stage2-video-audio.yml
     with:
       project_name: ${{ inputs.project_name }}
-      scene_id: ${{ inputs.scene_id == 'aucune' && 'all' || inputs.scene_id }}
+      scene_id: ${{ (inputs.scene_id == 'aucune' || inputs.scene_id == 'fournies') && 'all' || inputs.scene_id }}
     secrets: inherit
 
   montage:

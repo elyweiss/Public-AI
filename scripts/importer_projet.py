@@ -95,22 +95,25 @@ def presents(dossier):
 
 
 def copier(fiche, pieces, depot_prive, jeton, mega):
-    attendus = {f["nom"]: f["taille"] for f in fiche["fichiers"]}
+    """Premier envoi : tous les fichiers. Ensuite (fiche["dossier"]) : seulement les ajouts, le reste est deja sur MEGA."""
+    ajout = bool(fiche.get("dossier"))
+    liste = ([] if ajout else fiche["fichiers"]) + fiche.get("ajouts", [])
+    attendus = {f["nom"]: f["taille"] for f in liste}
     if any("/" in nom or nom.startswith(".") for nom in attendus):
         raise Arret("ERR_NOM_FICHIER", "Un nom de fichier est refusé.")
 
     avant = presents(mega)
-    etrangers = sorted(set(avant) - set(attendus))
+    etrangers = [] if ajout else sorted(set(avant) - set(attendus))
     if etrangers:
         raise Arret("ERR_MEGA_AUTRES_FICHIERS",
                     f"Le dossier {fiche['projet']}/inputs contient déjà d'autres fichiers sur MEGA : {', '.join(etrangers)}. "
                     "Retirez-les, ou choisissez un autre nom de projet.")
-    if not fiche.get("remplacer") and any(avant[n] != attendus[n] for n in avant):
+    if (ajout or not fiche.get("remplacer")) and any(avant.get(n, attendus[n]) != attendus[n] for n in attendus):
         raise Arret("ERR_MEGA_FICHIER_DIFFERENT",
                     f"Le dossier {fiche['projet']}/inputs contient déjà un fichier du même nom, mais différent. Choisissez un autre nom de projet.")
 
     with tempfile.TemporaryDirectory() as tmp:
-        for f in fiche["fichiers"]:
+        for f in liste:
             piece = pieces.get(f["piece"])
             if not piece or piece["size"] != f["taille"] or not telecharger(depot_prive, piece, Path(tmp, f["nom"]), jeton):
                 raise Arret("ERR_DEPOT_INCOMPLET", f"{f['nom']} n'a pas pu être relu en entier. Réessayez.")
@@ -123,7 +126,7 @@ def copier(fiche, pieces, depot_prive, jeton, mega):
 
     for essai in range(4):
         apres = presents(mega)
-        if apres == attendus:
+        if (attendus.items() <= apres.items()) if ajout else apres == attendus:
             print(f"MEGA : {len(attendus)} fichier(s) vérifié(s)")
             return
         time.sleep(3 * 2 ** essai)
@@ -158,11 +161,13 @@ def main():
         if not any(existe(prive, f"projets/{projet}/{nom}", branche, jeton) for nom in textes):
             raise Arret("ERR_SCENARIO_ABSENT", f"{' ou '.join(textes)} est absent du dépôt privé.")
         copier(fiche, pieces, prive, jeton, f"mega:{projet}/inputs")
+        fiche["fichiers"] += fiche.pop("ajouts", [])
+        fiche["dossier"] = True
         try:
             lance = lire("POST", f"/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/supervisor.yml/dispatches", env["JETON_ACTIONS"], {
                 "ref": branche, "return_run_details": True,
                 "inputs": {"project_name": projet, "scenario_path": "", "langue": fiche["langue"], "aspect_ratio": fiche["format"],
-                           "start_from_stage": "plan", "scene_id": "all", "depot": env["DEPOT"],
+                           "start_from_stage": "plan", "scene_id": fiche.get("images_mega") or "all", "depot": env["DEPOT"],
                            "stop_after_stage": "images" if fiche.get("mode") == "images" else "fin"}})
         except urllib.error.HTTPError as e:
             raise Arret(f"ERR_SUPERVISOR_{e.code}", "Les fichiers sont sur MEGA, mais GitHub a refusé de lancer Supervisor.")
@@ -177,7 +182,10 @@ def main():
         return 1
 
     # Les fichiers sont sur MEGA : le stockage temporaire est vidé, la fiche de suivi reste.
+    # Les apercus aussi : ils montrent les images que le projet garde.
     for p in release["assets"]:
+        if p["name"].startswith("image-"):
+            continue
         try:
             lire("DELETE", f"/repos/{prive}/releases/assets/{p['id']}", jeton)
         except urllib.error.URLError:

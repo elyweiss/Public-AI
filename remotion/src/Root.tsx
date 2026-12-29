@@ -23,7 +23,7 @@ const MainVideo = ({scenes, voix}: Manifest) => {
 			))}
 			{voix && <Audio src={staticFile(voix)} />}
 			{groupe && (
-				<div style={{position: 'absolute', bottom: height * 0.22, left: '8%', right: '8%', textAlign: 'center',
+				<div dir="auto" style={{position: 'absolute', bottom: height * 0.22, left: '8%', right: '8%', textAlign: 'center',
 					font: `800 ${Math.round(Math.min(width, height) * 0.065)}px sans-serif`, lineHeight: 1.2, color: 'white',
 					textShadow: '0 0 14px black, 0 3px 6px black'}}>
 					{groupe.map((m) => m.t).join(' ')}
