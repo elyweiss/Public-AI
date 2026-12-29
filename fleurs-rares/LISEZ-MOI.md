@@ -27,7 +27,7 @@ Le programme est écrit dans `regie.py` : première publication, nombre de vidé
 - Secret du dépôt : `BUFFER_API_TOKEN`. Avec plusieurs comptes TikTok dans Buffer, ajouter `BUFFER_CHANNEL_ID`.
 - Descriptions, noms et hashtags : `legendes.json`, en anglais, cinq hashtags au plus (limite de TikTok).
 - Miniature : `miniature.sh` choisit l'image la plus colorée de la vidéo. Aucun texte n'est ajouté : pour TikTok, Buffer n'accepte pas d'image à part, le texte se verrait donc dans la vidéo.
-- Buffer accepte 15 publications TikTok par 24 heures : une vidéo lancée à la main s'ajoute à ce compte.
+- TikTok accepte 15 publications par 24 heures. Le calendrier s'arrête à 14 : une place reste pour une vidéo publiée à la main. Si une vidéo est refusée quand même, `action` = `remettre` avec un morceau de son nom la replace en tête de file.
 
 | Fichier | Rôle |
 |---|---|

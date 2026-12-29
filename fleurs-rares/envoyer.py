@@ -5,6 +5,7 @@ avec la file d'attente (MEGA, videos/fleurs-rares/a-publier/). Les vidéos de a-
 passent d'abord, puis les autres dans l'ordre de leur nom.
 --video <texte> : publie tout de suite la vidéo la plus récente dont le nom contient ce texte,
 avec une musique neuve.
+--remettre <textes> : remet en tête de file des vidéos refusées par TikTok, puis envoie la file.
 --verifier : contrôle la clé, la chaîne TikTok et les dernières publications, sans rien envoyer.
 
 Les journaux d'un dépôt public sont lisibles par tous : ni nom de compte, ni identifiant affiché.
@@ -32,6 +33,8 @@ VIDEOS = "mega:videos/fleurs-rares"
 PREMIERE, ECART = datetime(2026, 12, 28, 19, 5, tzinfo=timezone.utc), timedelta(days=7) / 100
 # Peu d'avance dans Buffer : une vidéo prioritaire n'attend que les deux ou trois déjà programmées.
 FENETRE = timedelta(hours=5)
+# TikTok accepte 15 publications sur 24 heures glissantes : une reste libre pour une publication à la main.
+PAR_JOUR = 14
 # Les vidéos de priorite/ attendent la validation : passer à True pour les publier.
 PRIORITE_VALIDEE = True
 MORCEAU = 90 * 1024 * 1024  # Buffer refuse plus de 100 Mo par requête.
@@ -200,6 +203,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--verifier", action="store_true")
     ap.add_argument("--video", default="")
+    ap.add_argument("--remettre", default="", help="morceaux de noms, séparés par des virgules")
     ap.add_argument("--mode", choices=["automatique", "notification"], default="automatique")
     a = ap.parse_args()
     maintenant = datetime.now(timezone.utc)
@@ -225,6 +229,13 @@ def main():
         return
 
     rclone("mkdir", f"{VIDEOS}/a-publier/priorite")
+    if a.remettre:
+        publiees = lister(f"{VIDEOS}/publiees")
+        for texte in filter(None, (t.strip() for t in a.remettre.split(","))):
+            noms = [n for n in publiees if texte in n]
+            if len(noms) != 1:
+                arret(f"{len(noms)} vidéo(s) dans publiees/ pour « {texte} », il en faut une seule")
+            rclone("moveto", f"{VIDEOS}/publiees/{noms[0]}", f"{VIDEOS}/a-publier/priorite/{noms[0]}")
     urgentes = lister(f"{VIDEOS}/a-publier/priorite") if PRIORITE_VALIDEE else []
     file = [f"priorite/{n}" for n in urgentes] + lister(f"{VIDEOS}/a-publier")
     print(f"{len(file)} vidéo(s) en attente")
@@ -234,13 +245,17 @@ def main():
     posts = publications(chaine, organisation)
     bilan(posts)
     # Une place est prise si Buffer a déjà une publication à moins d'une demi-place d'elle.
-    prises = [quand for quand, _ in posts]
+    # Une publication refusée ne prend ni place, ni part de la limite du jour.
+    prises = [quand for quand, post in posts if post["status"] != "error"]
+    jour = timedelta(days=1)
     place = PREMIERE
     while file and place < datetime.now(timezone.utc) + FENETRE:
-        if place > datetime.now(timezone.utc) + timedelta(minutes=5) and all(abs(place - p) >= ECART / 2 for p in prises):
+        libre = place > datetime.now(timezone.utc) + timedelta(minutes=5) and all(abs(place - p) >= ECART / 2 for p in prises)
+        if libre and sum(place - jour < p <= place for p in prises) < PAR_JOUR:
             nom = file.pop(0)
             rclone("copyto", f"{VIDEOS}/a-publier/{nom}", "publier.mp4")
             programmer(Path("publier.mp4"), nom.split("/")[-1], place, chaine, organisation, a.mode)
+            prises.append(place)
             rclone("moveto", f"{VIDEOS}/a-publier/{nom}", f"{VIDEOS}/publiees/{nom.split('/')[-1]}")
         place += ECART
 
