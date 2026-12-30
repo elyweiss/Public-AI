@@ -83,7 +83,7 @@ jobs:
             [[ "$vus" != *" $n "* ]] || { echo "::error::ordre $n en double"; exit 1; }
             vus="$vus$n "
             [ -f "prive/avatar-ia/$(jq -r .photo "$f")" ] || { echo "::error::photo introuvable pour $s"; exit 1; }
-            reglages=$(jq -c '{ips: (.images_par_seconde | tostring), stabiliser: (.stabiliser != false)}' "$f")
+            reglages=$(jq -c '{ips: (.images_par_seconde | tostring), stabiliser: (.stabiliser != false), chaine: (.chaine // "")}' "$f")
             liste=$(jq -c --argjson r "$reglages" --arg s "$s" --arg n "$n" '. + [{scene:$s, num:$n} + $r]' <<<"$liste")
           done
           echo "liste=$liste" >> "$GITHUB_OUTPUT"
@@ -245,6 +245,7 @@ jobs:
           if-no-files-found: error
       - name: Déposer le clip sur MEGA
         env:
+          CHAINE: ${{ matrix.item.chaine }}
           MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
           MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
         run: |
@@ -253,3 +254,7 @@ jobs:
           echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
           export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
           rclone copyto "sortie/$SCENE.mp4" "mega:videos/avatar-ia/$PROJET/scene-$NUM.mp4" --retries 6 --retries-sleep 20s
+          # Champ "chaine" : le clip va aussi au montage de Supervisor (stages 3 et 4), sous ce nom.
+          if [[ "$CHAINE" =~ ^[0-9]{3}-[a-z0-9-]+$ ]]; then
+            rclone copyto "sortie/$SCENE.mp4" "mega:$PROJET/stage2_raw/$CHAINE.mp4" --retries 6 --retries-sleep 20s
+          fi
