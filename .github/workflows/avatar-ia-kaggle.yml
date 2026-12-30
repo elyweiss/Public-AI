@@ -83,7 +83,7 @@ jobs:
           python kaggle/preparer_paquet.py prive "$PROJET" "$SCENES" paquet
           rclone copyto "mega:$(jq -r .qwen.extrait paquet/voix.json)" paquet/ma-voix.wav
           nom="avatar-ia-$PROJET"
-          jq -n --arg t "$nom" --arg i "$COMPTE/$nom" '{title:$t,id:$i,licenses:[{name:"copyright-authors"}]}' > paquet/dataset-metadata.json
+          jq -n --arg t "$nom" --arg i "$COMPTE/$nom" '{title:$t,id:$i,licenses:[{name:"other"}]}' > paquet/dataset-metadata.json
           mkdir -p carnet && python kaggle/fabriquer_notebook.py carnet/carnet.ipynb
           jq -n --arg t "$nom-video" --arg i "$COMPTE/$nom-video" --arg d "$COMPTE/$nom" \
             '{id:$i,title:$t,code_file:"carnet.ipynb",language:"python",kernel_type:"notebook",is_private:"true",enable_gpu:"true",
