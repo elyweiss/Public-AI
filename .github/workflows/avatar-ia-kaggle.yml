@@ -19,6 +19,15 @@ on:
         description: "Vide : tout calculer. Sinon, les seules scènes à recalculer ; les autres viennent de MEGA"
         required: false
         default: ""
+      modele:
+        description: "5B : rapide. 14B : plus lent, gestes et détails plus justes"
+        type: choice
+        options: ["5B", "14B"]
+        default: "5B"
+      clips:
+        description: "Seulement les scènes demandées, sans voix ni montage"
+        type: boolean
+        default: false
   # Le temps du test, avant que le workflow soit dans main.
   push:
     branches: ["claude/project-thread-jlar8o"]
@@ -37,6 +46,8 @@ env:
   SCENES: ${{ inputs.scenes || 'gourde-arrivee gourde-entree-salle gourde-colle-sacoche gourde-exercice-dos gourde-reprend-gourde gourde-boit gourde-range-gourde' }}
 
   REFAIRE: ${{ inputs.refaire }}
+  MODELE: ${{ inputs.modele || '5B' }}
+  CLIPS: ${{ inputs.clips && 'clips' || '' }}
 
 jobs:
   kaggle:
@@ -54,7 +65,7 @@ jobs:
       - name: Scènes du test
         if: github.event_name == 'push'
         run: |
-          sed -n 's/^refaire: \([a-z0-9 -]*\)$/REFAIRE=\1/p' kaggle/lancer-essai.txt >> "$GITHUB_ENV"
+          sed -nE 's/^(SCENES|REFAIRE|MODELE|CLIPS)=([A-Za-z0-9 -]*)$/\1=\2/p' kaggle/lancer-essai.txt >> "$GITHUB_ENV"
       - uses: actions/checkout@v6
         with:
           repository: ${{ env.DEPOT_PRIVE }}
@@ -90,7 +101,7 @@ jobs:
           password: ${{ secrets.MEGA_PASSWORD }}
       - name: Préparer le paquet
         run: |
-          python kaggle/preparer_paquet.py prive "$PROJET" "$SCENES" paquet
+          python kaggle/preparer_paquet.py prive "$PROJET" "$SCENES" paquet "$MODELE" $CLIPS
           rclone copyto "mega:$(jq -r .qwen.extrait paquet/voix.json)" paquet/ma-voix.wav
           # Les scènes à garder partent déjà faites : le notebook ne les recalcule pas.
           if [ -n "$REFAIRE" ]; then
@@ -150,7 +161,7 @@ jobs:
           GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
         run: |
           if [ "$GITHUB_REF_NAME" = main ] && [ "${{ steps.calcul.outputs.etat }}" = complete ]; then exit 0; fi
-          for f in $(find resultat -type f \( -name '*.log' -o -name temps.json -o -name final.mp4 \)); do
+          for f in $(find resultat -type f \( -name '*.log' -o -name temps.json -o -name final.mp4 $([ -z "$CLIPS" ] || echo '-o -name 0*.mp4') \)); do
             jq -n --rawfile c <(base64 -w0 "$f") --arg b "$GITHUB_REF_NAME" '{message:"Essai Kaggle",branch:$b,content:$c}' > envoi.json
             gh api -X PUT "repos/$DEPOT_PRIVE/contents/essais/$PROJET-kaggle/$GITHUB_RUN_ID-$(basename "$f" | sed "s/$COMPTE//g")" --input envoi.json --silent
           done
@@ -158,6 +169,12 @@ jobs:
         env:
           ETAT: ${{ steps.calcul.outputs.etat }}
         run: |
+          if [ -n "$CLIPS" ]; then
+            [ "$ETAT" = complete ] || { echo "::error::pas de clips, état Kaggle : $ETAT"; exit 1; }
+            brut=$(dirname "$(find resultat -path '*brut*' -name '*.mp4' | head -1)")
+            rclone copy "$brut" "mega:videos/avatar-ia-kaggle/$PROJET/essais/$MODELE-$GITHUB_RUN_ID" --include '*.mp4'
+            exit 0
+          fi
           final=$(find resultat -name final.mp4 | head -1)
           [ "$ETAT" = complete ] && [ -n "$final" ] || { echo "::error::pas de vidéo, état Kaggle : $ETAT"; exit 1; }
           cible="mega:videos/avatar-ia-kaggle/$PROJET"

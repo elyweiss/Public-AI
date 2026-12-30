@@ -35,7 +35,9 @@ voix = [p for p in sorted(entrees.rglob("*")) if p.suffix.lower() in {".wav", ".
 assert len(voix) == 1, f"Il faut un seul fichier audio, ma-voix.wav. Trouvés : {[p.name for p in voix]}"
 TRAVAIL = Path("/kaggle/working/travail"); (TRAVAIL / "brut/voix").mkdir(parents=True, exist_ok=True)
 ENVOI = "@ENVOI@"
-assert not ENVOI or json.loads((PAQUET / "projet.json").read_text()).get("envoi") == ENVOI, "Kaggle a donné un ancien paquet"
+PROJET = json.loads((PAQUET / "projet.json").read_text())
+GRAND, CLIPS = PROJET.get("modele") == "14B", PROJET.get("clips", False)
+assert not ENVOI or PROJET.get("envoi") == ENVOI, "Kaggle a donné un ancien paquet"
 for f in entrees.rglob("*.mp4"): shutil.copy(f, TRAVAIL / "brut" / f.name)  # scènes déjà faites
 os.environ["HF_HOME"] = "/tmp/hf"
 
@@ -57,33 +59,42 @@ print(len(list((PAQUET / "images").iterdir())), "images | voix :", voix[0].name)
 !pip list 2>/dev/null | grep -iE "^(torch|transformers|diffusers|gguf|qwen)"
 noter("installation")"""),
     (T, "## 1. La voix (Qwen3-TTS)\nLes textes viennent de `voix.json`, mot pour mot."),
-    (C, """lancer("ffmpeg", "-v", "error", "-y", "-i", voix[0], "-ar", "24000", "-ac", "1", "/tmp/extrait.wav")
-lancer(sys.executable, PAQUET / "scripts/generate_audio_qwen.py", "--script", PAQUET / "voix.json", "--reference", "/tmp/extrait.wav",
-       "--sortie", TRAVAIL / "brut/voix", "--duree-min", "0", carte=0)
-from IPython.display import Audio, Video, display
-display(Audio(str(TRAVAIL / "brut/voix/complet.wav")))
+    (C, """from IPython.display import Audio, Video, display
+if not CLIPS:
+    lancer("ffmpeg", "-v", "error", "-y", "-i", voix[0], "-ar", "24000", "-ac", "1", "/tmp/extrait.wav")
+    lancer(sys.executable, PAQUET / "scripts/generate_audio_qwen.py", "--script", PAQUET / "voix.json", "--reference", "/tmp/extrait.wav",
+           "--sortie", TRAVAIL / "brut/voix", "--duree-min", "0", carte=0)
+    display(Audio(str(TRAVAIL / "brut/voix/complet.wav")))
 noter("voix")"""),
     (T, "## 2. Les vidéos (Wan 2.2)\nLes scènes sont partagées entre les cartes, comme la matrix de GitHub. Une scène déjà faite n'est pas recalculée."),
     (C, """from huggingface_hub import hf_hub_download
-hf_hub_download("hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF", "Wan2_2-TI2V-5B-Turbo-Q8_0.gguf")
-hf_hub_download("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "vae/diffusion_pytorch_model.safetensors")
+if not GRAND: hf_hub_download("hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF", "Wan2_2-TI2V-5B-Turbo-Q8_0.gguf")
+if not GRAND: hf_hub_download("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "vae/diffusion_pytorch_model.safetensors")
 programme = PAQUET / "scripts/video_kaggle.py"
 noter("modeles")
 lancer(sys.executable, programme, "textes", PAQUET, TRAVAIL, carte=0)
 noter("consignes")
-calculs = [lancer(sys.executable, programme, "videos", PAQUET, TRAVAIL, i, cartes, carte=i, attendre=False) for i in range(cartes)]
-codes = [p.wait() for p in calculs]
+if GRAND:  # une moitié du modèle par carte
+    calculs = [lancer(sys.executable, PAQUET / "scripts/video14_kaggle.py", m, PAQUET, TRAVAIL, carte=i % cartes, attendre=cartes == 1) for i, m in enumerate(("haut", "bas"))]
+else:
+    calculs = [lancer(sys.executable, programme, "videos", PAQUET, TRAVAIL, i, cartes, carte=i, attendre=False) for i in range(cartes)]
+while any(p.poll() is None for p in calculs):
+    if any(p.poll() for p in calculs):  # inutile d'attendre l'autre carte
+        for p in calculs: p.poll() is None and p.kill()
+    time.sleep(2)
+codes = [p.returncode for p in calculs]
 assert not any(codes), "Une scène a échoué : relance cette cellule, les scènes finies sont gardées"
 noter("videos")"""),
     (T, "## 3. Le montage"),
-    (C, """lancer(sys.executable, PAQUET / "scripts/preparer_montage.py", "--brief", PAQUET / "voix.json", "--brut", TRAVAIL / "brut", "--sortie", TRAVAIL / "pret")
-FINAL = Path("/kaggle/working/final.mp4")
-lancer(sys.executable, PAQUET / "scripts/montage_kaggle.py", TRAVAIL / "pret", FINAL)
+    (C, """FINAL = Path("/kaggle/working/final.mp4")
+if not CLIPS:
+    lancer(sys.executable, PAQUET / "scripts/preparer_montage.py", "--brief", PAQUET / "voix.json", "--brut", TRAVAIL / "brut", "--sortie", TRAVAIL / "pret")
+    lancer(sys.executable, PAQUET / "scripts/montage_kaggle.py", TRAVAIL / "pret", FINAL)
 noter("montage")
 temps["scenes"] = {f.stem[6:]: json.loads(f.read_text()) for f in sorted(TRAVAIL.glob("temps-*.json"))}
 temps["cartes"] = cartes
 Path("/kaggle/working/temps.json").write_text(json.dumps(temps, indent=2))
-display(Video(str(FINAL), embed=True, width=360))
+if not CLIPS: display(Video(str(FINAL), embed=True, width=360))
 print("À télécharger dans Output : final.mp4, et chaque scène dans travail/brut")"""),
 ]
 envoi = sys.argv[2] if len(sys.argv) > 2 else ""
