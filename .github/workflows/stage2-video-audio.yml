@@ -1,6 +1,7 @@
 name: Stage 2 - Video & Voice Cloning (Qwen3-TTS / Wan 2.2)
 
 # Une machine par scene, toutes en meme temps : 2 a 4 h de calcul par scene, sans carte graphique.
+# scene_id "voix" : la voix seule, sans toucher aux videos.
 # Le resultat brut de chaque scene est garde sur MEGA : relancer ne refait que ce qui a change.
 
 on:
@@ -19,7 +20,7 @@ on:
         required: true
         type: string
       scene_id:
-        description: "all, ou scenes separees par des espaces (ex: 001 003)"
+        description: "all, voix (la voix seule), ou scenes separees par des espaces (ex: 001 003)"
         required: true
         default: "all"
         type: string
@@ -43,7 +44,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: ${{ env.PRIVATE_REPO }}
-          ref: ${{ github.ref_name }}
+          ref: ${{ inputs.scene_id == 'voix' && 'main' || github.ref_name }}
           token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: private
           persist-credentials: false
@@ -53,6 +54,7 @@ jobs:
           SCENE_ID: ${{ inputs.scene_id }}
         run: |
           [[ "$PROJECT_NAME" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::nom de projet invalide"; exit 1; }
+          if [ "$SCENE_ID" = voix ]; then echo "scenes=[]" >> "$GITHUB_OUTPUT"; exit 0; fi
           scenes=$(find "private/scenes/$PROJECT_NAME" -name '*.json' -printf '%f\n' | sort | sed 's/\.json$//' | jq -Rnc --arg v "$SCENE_ID" \
             '($v | split(" ")) as $v | [inputs | select($v == ["all"] or ([., .[:3], .[4:]] - $v | length) < 3)]')
           [ "$scenes" != "[]" ] || { echo "::error::aucune scene : lancer d'abord le stage 0"; exit 1; }
@@ -72,6 +74,7 @@ jobs:
           exit "$manque"
 
   moteur:
+    if: inputs.scene_id != 'voix'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -108,7 +111,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: ${{ env.PRIVATE_REPO }}
-          ref: ${{ github.ref_name }}
+          ref: ${{ inputs.scene_id == 'voix' && 'main' || github.ref_name }}
           token: ${{ secrets.AI_WORKFLOW_TOKEN }}
           path: private
           persist-credentials: false
@@ -127,20 +130,31 @@ jobs:
           rclone copy "mega:$PROJECT_NAME/inputs" entrees --ignore-case \
             --include "*.{wav,mp3,m4a,aac,ogg,opus,flac,txt}" || [ $? -eq 3 ]
           rclone copy "mega:$PROJECT_NAME/stage2_raw/voix" voix >/dev/null 2>&1 || true
-      - name: Choisir la voix et installer Qwen3-TTS
+      - name: Choisir la voix et installer son outil
+        id: outil
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg sox libsox-fmt-all >/dev/null
           python scripts/choisir_voix.py --brief "private/briefs/$PROJECT_NAME.json" --inputs entrees \
             --script script.json --reference extrait.wav
-          pip install --quiet torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install --quiet qwen-tts soundfile numpy
+          if [ "$(jq -r .langue script.json)" = Arabic ]; then
+            echo "nom=chatterbox" >> "$GITHUB_OUTPUT"
+            pip install --quiet torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+            pip install --quiet chatterbox-tts==0.1.7 soundfile "setuptools<81"
+          else
+            echo "nom=qwen" >> "$GITHUB_OUTPUT"
+            pip install --quiet torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+            pip install --quiet qwen-tts soundfile numpy
+          fi
       - uses: actions/cache@v5
         with:
           path: ${{ env.HF_HOME }}
-          key: qwen3-tts-avatar-${{ runner.os }}
-      - name: Dire le texte (Qwen3-TTS)
+          key: ${{ steps.outil.outputs.nom == 'chatterbox' && 'chatterbox-mtl' || 'qwen3-tts-avatar' }}-${{ runner.os }}
+      - name: Dire le texte (Qwen3-TTS, ou Chatterbox en arabe)
+        timeout-minutes: 60
+        env:
+          PROGRAMME: ${{ steps.outil.outputs.nom == 'chatterbox' && 'generer_voix_chatterbox.py' || 'generate_audio_qwen.py' }}
         run: |
-          python scripts/generate_audio_qwen.py --script script.json \
+          python "scripts/$PROGRAMME" --script script.json \
             --reference extrait.wav --sortie voix --duree-min 0
       - name: Deposer la voix sur MEGA
         run: rclone copy voix "mega:$PROJECT_NAME/stage2_raw/voix"
@@ -148,6 +162,7 @@ jobs:
   video:
     name: Video ${{ matrix.scene }}
     needs: [plan, moteur]
+    if: inputs.scene_id != 'voix'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
