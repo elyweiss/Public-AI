@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Écrit le notebook Kaggle. Usage : fabriquer_notebook.py <sortie.ipynb>"""
+"""Écrit le notebook Kaggle. Usage : fabriquer_notebook.py <sortie.ipynb> [envoi]
+
+envoi : numéro écrit dans projet.json, pour refuser un paquet d'un lancement précédent."""
 import json
 import sys
 
@@ -32,6 +34,9 @@ for motif, dossier in (("*.json", "."), ("*.jpg", "images"), ("*.py", "scripts")
 voix = [p for p in sorted(entrees.rglob("*")) if p.suffix.lower() in {".wav", ".mp3", ".m4a", ".ogg", ".flac"}]
 assert len(voix) == 1, f"Il faut un seul fichier audio, ma-voix.wav. Trouvés : {[p.name for p in voix]}"
 TRAVAIL = Path("/kaggle/working/travail"); (TRAVAIL / "brut/voix").mkdir(parents=True, exist_ok=True)
+ENVOI = "@ENVOI@"
+assert not ENVOI or json.loads((PAQUET / "projet.json").read_text()).get("envoi") == ENVOI, "Kaggle a donné un ancien paquet"
+for f in entrees.rglob("*.mp4"): shutil.copy(f, TRAVAIL / "brut" / f.name)  # scènes déjà faites
 os.environ["HF_HOME"] = "/tmp/hf"
 
 def lancer(*commande, carte=None, attendre=True):
@@ -81,6 +86,8 @@ Path("/kaggle/working/temps.json").write_text(json.dumps(temps, indent=2))
 display(Video(str(FINAL), embed=True, width=360))
 print("À télécharger dans Output : final.mp4, et chaque scène dans travail/brut")"""),
 ]
+envoi = sys.argv[2] if len(sys.argv) > 2 else ""
+cellules = [(g, s.replace("@ENVOI@", envoi)) for g, s in cellules]
 nb = {"nbformat": 4, "nbformat_minor": 4, "metadata": {
     "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"}, "language_info": {"name": "python"},
     "kaggle": {"accelerator": "nvidiaTeslaT4", "isInternetEnabled": True, "isGpuEnabled": True, "language": "python", "sourceType": "notebook", "dataSources": []}},

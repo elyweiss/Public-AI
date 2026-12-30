@@ -18,7 +18,7 @@ for nom in noms:
     s = json.loads((prive / "avatar-ia/scenes" / f"{nom}.json").read_text(encoding="utf-8"))
     photo = f"{s['chaine']}.jpg"
     shutil.copy(prive / "avatar-ia" / s["photo"], sortie / photo)
-    scenes.append({"id": s["chaine"], "photo": photo, "texte": s["texte"], "inverser": s.get("inverser", False),
+    scenes.append({"id": s["chaine"], "source": nom, "photo": photo, "texte": s["texte"], "inverser": s.get("inverser", False),
                    **{k: s[k] for k in ("graine", "largeur", "hauteur", "images", "images_par_seconde")}})
 scenes.sort(key=lambda s: s["id"])
 if [s["id"] for s in scenes] != [s["scene"] for s in brief["scenes"]]:

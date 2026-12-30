@@ -15,6 +15,10 @@ on:
         description: "Scènes, séparées par des espaces"
         required: true
         default: "gourde-arrivee gourde-entree-salle gourde-colle-sacoche gourde-exercice-dos gourde-reprend-gourde gourde-boit gourde-range-gourde"
+      refaire:
+        description: "Vide : tout calculer. Sinon, les seules scènes à recalculer ; les autres viennent de MEGA"
+        required: false
+        default: ""
   # Le temps du test, avant que le workflow soit dans main.
   push:
     branches: ["claude/project-thread-jlar8o"]
@@ -32,6 +36,8 @@ env:
   PROJET: ${{ inputs.projet || 'seance-gourde' }}
   SCENES: ${{ inputs.scenes || 'gourde-arrivee gourde-entree-salle gourde-colle-sacoche gourde-exercice-dos gourde-reprend-gourde gourde-boit gourde-range-gourde' }}
 
+  REFAIRE: ${{ inputs.refaire }}
+
 jobs:
   kaggle:
     runs-on: ubuntu-24.04
@@ -45,6 +51,10 @@ jobs:
           [[ "$SCENES" =~ ^[a-z0-9\ -]+$ ]] || { echo "::error::noms de scènes invalides"; exit 1; }
           [ -n "$KAGGLE_API_TOKEN" ] || { echo "::error::secret KAGGLE_API_TOKEN absent de ce dépôt"; exit 1; }
       - uses: actions/checkout@v6
+      - name: Scènes du test
+        if: github.event_name == 'push'
+        run: |
+          sed -n 's/^refaire: \([a-z0-9 -]*\)$/REFAIRE=\1/p' kaggle/lancer-essai.txt >> "$GITHUB_ENV"
       - uses: actions/checkout@v6
         with:
           repository: ${{ env.DEPOT_PRIVE }}
@@ -82,9 +92,19 @@ jobs:
         run: |
           python kaggle/preparer_paquet.py prive "$PROJET" "$SCENES" paquet
           rclone copyto "mega:$(jq -r .qwen.extrait paquet/voix.json)" paquet/ma-voix.wav
+          # Les scènes à garder partent déjà faites : le notebook ne les recalcule pas.
+          if [ -n "$REFAIRE" ]; then
+            [[ "$REFAIRE" =~ ^[a-z0-9\ -]+$ ]] || { echo "::error::noms de scènes à refaire invalides"; exit 1; }
+            for s in $REFAIRE; do [[ " $SCENES " == *" $s "* ]] || { echo "::error::scène à refaire inconnue"; exit 1; }; done
+            while read -r scene id; do
+              [[ " $REFAIRE " == *" $scene "* ]] || rclone copyto "mega:videos/avatar-ia-kaggle/$PROJET/scenes/$id.mp4" "paquet/$id.mp4"
+            done < <(jq -r '.scenes[] | "\(.source) \(.id)"' paquet/projet.json)
+            echo "Scènes gardées : $(find paquet -name '*.mp4' | wc -l)"
+          fi
+          jq --arg e "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" '.envoi=$e' paquet/projet.json > p.json && mv p.json paquet/projet.json
           nom="avatar-ia-$PROJET"
           jq -n --arg t "$nom" --arg i "$COMPTE/$nom" '{title:$t,id:$i,licenses:[{name:"other"}]}' > paquet/dataset-metadata.json
-          mkdir -p carnet && python kaggle/fabriquer_notebook.py carnet/carnet.ipynb
+          mkdir -p carnet && python kaggle/fabriquer_notebook.py carnet/carnet.ipynb "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           jq -n --arg t "$nom-video" --arg i "$COMPTE/$nom-video" --arg d "$COMPTE/$nom" \
             '{id:$i,title:$t,code_file:"carnet.ipynb",language:"python",kernel_type:"notebook",is_private:"true",enable_gpu:"true",
               enable_internet:"true",machine_shape:"NvidiaTeslaT4",dataset_sources:[$d],competition_sources:[],kernel_sources:[],model_sources:[]}' > carnet/kernel-metadata.json
@@ -142,6 +162,8 @@ jobs:
           [ "$ETAT" = complete ] && [ -n "$final" ] || { echo "::error::pas de vidéo, état Kaggle : $ETAT"; exit 1; }
           cible="mega:videos/avatar-ia-kaggle/$PROJET"
           rclone copyto "$final" "$cible/final/${PROJET}_$(date -u +%Y%m%d-%H%M%S).mp4"
-          for f in $(find resultat -path '*brut*' -name '*.mp4'); do rclone copyto "$f" "$cible/scenes/$(basename "$f")"; done
+          # Une scène remplacée est mise de côté, jamais effacée.
+          brut=$(dirname "$(find resultat -path '*brut*' -name '*.mp4' | head -1)")
+          rclone copy "$brut" "$cible/scenes" --include '*.mp4' --size-only --backup-dir "$cible/scenes-remplacees/$(date -u +%Y%m%d-%H%M%S)"
           t=$(find resultat -name temps.json | head -1); [ -z "$t" ] || jq -c . "$t"
           echo "Calcul Kaggle, attente comprise : ${{ steps.calcul.outputs.attente_s }} s"
