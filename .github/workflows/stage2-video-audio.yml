@@ -236,6 +236,7 @@ jobs:
 
   pret:
     needs: [voix, video]
+    if: ${{ !cancelled() && needs.voix.result == 'success' && (needs.video.result == 'success' || inputs.scene_id == 'voix') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
