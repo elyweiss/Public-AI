@@ -12,6 +12,10 @@ permissions:
 jobs:
   essai:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        etape: [textes, videos]
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
@@ -32,9 +36,12 @@ jobs:
           json.dump({"scenes": [{"id": "001-a", "photo": "a.jpg", "texte": "Realistic video, slow motion.", "graine": 7, "inverser": True,
                                  "largeur": 256, "hauteur": 448, "images": 9, "images_par_seconde": 24}]}, open("paquet/projet.json", "w"))
           P
-      - run: python kaggle/video_kaggle.py textes paquet travail
-      - run: |
+      - if: matrix.etape == 'textes'
+        run: python kaggle/video_kaggle.py textes paquet travail
+      - if: matrix.etape == 'videos'
+        run: |
+          mkdir -p travail && python -c "import torch; torch.save({'consignes': {'001-a': torch.zeros(1, 512, 4096)}}, 'travail/consignes.pt')"
           python kaggle/video_kaggle.py videos paquet travail 0 1
           ffprobe -v error -count_frames -show_entries stream=width,height,nb_read_frames -of csv travail/brut/001-a.mp4
-          ffmpeg -v error -i travail/brut/001-a.mp4 -i paquet/images/a.jpg -filter_complex "[1]scale=256:448[b];[0][b]ssim" -f null - ; true
-      - run: ffmpeg -v info -i travail/brut/001-a.mp4 -loop 1 -i paquet/images/a.jpg -filter_complex "[1]scale=256:448,format=yuv420p[b];[0]format=yuv420p[a];[a][b]ssim=shortest=1" -f null - 2>&1 | grep SSIM
+      - if: matrix.etape == 'videos'
+        run: ffmpeg -v info -i travail/brut/001-a.mp4 -loop 1 -i paquet/images/a.jpg -filter_complex "[1]scale=256:448,format=yuv420p[b];[0]format=yuv420p[a];[a][b]ssim=shortest=1" -f null - 2>&1 | grep SSIM

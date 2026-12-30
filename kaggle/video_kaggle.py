@@ -57,7 +57,7 @@ def textes(paquet, travail):
     sorties = {}
     for nom, texte in demandes.items():
         t = mots(texte, padding="max_length", max_length=512, truncation=True, return_tensors="pt")
-        with torch.inference_mode():
+        with torch.no_grad():
             e = lecteur(t.input_ids.to(APPAREIL), t.attention_mask.to(APPAREIL)).last_hidden_state.float().cpu()
         n = int(t.attention_mask.sum())
         e[:, n:] = 0
@@ -88,7 +88,7 @@ def decoder(vae, z):
     poids = np.zeros((H * E, L * E, 1), np.float32)
     for y in positions(H):
         for x in positions(L):
-            with torch.inference_mode():
+            with torch.no_grad():
                 im = vae.decode(z[:, :, :, y:y + TUILE, x:x + TUILE].to(APPAREIL)).sample[0]
             im = im.permute(1, 2, 3, 0).float().cpu().numpy()
             h, l = im.shape[1:3]
@@ -128,7 +128,7 @@ def videos(paquet, travail, n, total):
         debut = time.time()
         taille = (s["largeur"], s["hauteur"])
         photo = ImageOps.fit(Image.open(paquet / "images" / s["photo"]).convert("RGB"), taille, Image.LANCZOS)
-        with torch.inference_mode():
+        with torch.no_grad():
             z = chaine(image=photo, prompt_embeds=consignes[s["id"]].to(APPAREIL, genre), width=taille[0], height=taille[1],
                        num_frames=s["images"], num_inference_steps=len(SIGMAS), guidance_scale=1.0,
                        generator=torch.Generator("cpu").manual_seed(s["graine"]), output_type="latent").frames

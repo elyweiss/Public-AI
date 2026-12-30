@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Écrit le notebook Kaggle. Usage : fabriquer_notebook.py <sortie.ipynb>"""
+import json
+import sys
+
+T, C = "markdown", "code"
+cellules = [
+    (T, """# Vidéo avec voix off, sur Kaggle
+
+Photos → **Wan 2.2** (animation) → **Qwen3-TTS** (ta voix) → vidéo finale avec sous-titres.
+
+**Avant de lancer**
+1. *Settings → Accelerator* : **GPU T4 x2**, et *Internet* : **On** (Kaggle demande un numéro de téléphone vérifié).
+2. *Add Input → Upload* : un dataset **privé** avec `paquet-seance-gourde.zip` et ton extrait `ma-voix.wav` (sur MEGA, dossier `voix`).
+3. *Run All*. Pour fermer la page pendant le calcul : *Save Version → Save & Run All*."""),
+    (C, """import json, os, subprocess, sys
+from pathlib import Path
+import torch
+
+cartes = torch.cuda.device_count()
+assert cartes, "Aucune carte graphique : choisis GPU T4 x2 dans Settings > Accelerator"
+print("Cartes :", [torch.cuda.get_device_name(i) for i in range(cartes)])
+
+entrees = Path("/kaggle/input")
+projets = sorted(entrees.rglob("projet.json"))
+assert projets, "Paquet introuvable : ajoute paquet-seance-gourde.zip avec Add Input"
+PAQUET = projets[0].parent
+voix = [p for p in sorted(entrees.rglob("*")) if p.suffix.lower() in {".wav", ".mp3", ".m4a", ".ogg", ".flac"}]
+assert len(voix) == 1, f"Il faut un seul fichier audio, ma-voix.wav. Trouvés : {[p.name for p in voix]}"
+TRAVAIL = Path("/kaggle/working/travail"); (TRAVAIL / "brut/voix").mkdir(parents=True, exist_ok=True)
+os.environ["HF_HOME"] = "/tmp/hf"
+
+def lancer(*commande, carte=None, attendre=True):
+    env = dict(os.environ)
+    if carte is not None: env["CUDA_VISIBLE_DEVICES"] = str(carte)
+    p = subprocess.Popen([str(c) for c in commande], env=env)
+    if attendre and p.wait(): raise SystemExit("Arrêt : lis l'erreur juste au-dessus")
+    return p
+
+print("Paquet :", PAQUET, "| voix :", voix[0].name)"""),
+    (C, """!apt-get update -qq && apt-get install -y -qq sox libsox-fmt-all ffmpeg > /dev/null
+!pip install -q qwen-tts diffusers==0.35.2 gguf ftfy
+!pip list 2>/dev/null | grep -iE "^(torch|transformers|diffusers|gguf|qwen)\""""),
+    (T, "## 1. La voix (Qwen3-TTS)\nLes textes viennent de `voix.json`, mot pour mot."),
+    (C, """lancer("ffmpeg", "-v", "error", "-y", "-i", voix[0], "-ar", "24000", "-ac", "1", "/tmp/extrait.wav")
+lancer(sys.executable, PAQUET / "scripts/generate_audio_qwen.py", "--script", PAQUET / "voix.json", "--reference", "/tmp/extrait.wav",
+       "--sortie", TRAVAIL / "brut/voix", "--duree-min", "0", carte=0)
+from IPython.display import Audio, Video, display
+display(Audio(str(TRAVAIL / "brut/voix/complet.wav")))"""),
+    (T, "## 2. Les vidéos (Wan 2.2)\nLes scènes sont partagées entre les cartes, comme la matrix de GitHub. Une scène déjà faite n'est pas recalculée."),
+    (C, """from huggingface_hub import hf_hub_download
+hf_hub_download("hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF", "Wan2_2-TI2V-5B-Turbo-Q8_0.gguf")
+hf_hub_download("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "vae/diffusion_pytorch_model.safetensors")
+programme = PAQUET / "scripts/video_kaggle.py"
+lancer(sys.executable, programme, "textes", PAQUET, TRAVAIL, carte=0)
+calculs = [lancer(sys.executable, programme, "videos", PAQUET, TRAVAIL, i, cartes, carte=i, attendre=False) for i in range(cartes)]
+codes = [p.wait() for p in calculs]
+assert not any(codes), "Une scène a échoué : relance cette cellule, les scènes finies sont gardées" """),
+    (T, "## 3. Le montage"),
+    (C, """lancer(sys.executable, PAQUET / "scripts/preparer_montage.py", "--brief", PAQUET / "voix.json", "--brut", TRAVAIL / "brut", "--sortie", TRAVAIL / "pret")
+FINAL = Path("/kaggle/working/final.mp4")
+lancer(sys.executable, PAQUET / "scripts/montage_kaggle.py", TRAVAIL / "pret", FINAL)
+display(Video(str(FINAL), embed=True, width=360))
+print("À télécharger dans Output : final.mp4, et chaque scène dans travail/brut")"""),
+]
+nb = {"nbformat": 4, "nbformat_minor": 4, "metadata": {
+    "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"}, "language_info": {"name": "python"},
+    "kaggle": {"accelerator": "nvidiaTeslaT4", "isInternetEnabled": True, "isGpuEnabled": True, "language": "python", "sourceType": "notebook", "dataSources": []}},
+    "cells": [{"cell_type": g, "metadata": {}, "source": s.splitlines(keepends=True), **({"execution_count": None, "outputs": []} if g == C else {})} for g, s in cellules]}
+json.dump(nb, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False, indent=1)
