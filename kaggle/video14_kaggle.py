@@ -15,6 +15,8 @@ import sys
 import time
 from pathlib import Path
 
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 import numpy as np
 import torch
 from diffusers import AutoencoderKLWan, GGUFQuantizationConfig, WanImageToVideoPipeline, WanTransformer3DModel
@@ -26,20 +28,36 @@ from video_kaggle import APPAREIL, CARTE, SIGMAS, charger
 
 BASE = "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
 DEPOT = "jayn7/WAN2.2-I2V_A14B-DISTILL-LIGHTX2V-4STEP-GGUF"
-QUANT = os.environ.get("QUANT", "Q5_K_M")
+QUANTS = os.environ.get("QUANT", "Q5_K_M Q4_K_M Q3_K_M").split()  # du plus précis au plus léger, si la mémoire manque
 GENRE = torch.float16 if CARTE else torch.float32
 NOTES = [*SIGMAS, 0.0]
 
 
-def fichier(moitie):
-    noms = [f for f in HfApi().list_repo_files(DEPOT) if fnmatch.fnmatch(f.lower(), f"*{moitie}*{QUANT.lower()}*.gguf")]
+def fichier(moitie, quant):
+    noms = [f for f in HfApi().list_repo_files(DEPOT) if fnmatch.fnmatch(f.lower(), f"*{moitie}*{quant.lower()}*.gguf")]
     if not noms:
-        sys.exit(f"modèle {moitie} {QUANT} introuvable")
+        sys.exit(f"modèle {moitie} {quant} introuvable")
     return sorted(noms, key=lambda f: ("720p" in f, "1030" in f, f))[-1]  # la version la plus récente, faite pour le 720p
 
 
-def modele(moitie):
-    nom = fichier(moitie)
+def liberer():
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
+class ParMorceaux(torch.nn.Module):
+    """Même calcul, en 6 morceaux : moins de mémoire au même moment."""
+
+    def __init__(self, calcul):
+        super().__init__()
+        self.calcul = calcul
+
+    def forward(self, x):
+        return torch.cat([self.calcul(m) for m in x.chunk(6, 1)], 1)
+
+
+def charger_modele(moitie, quant):
+    nom = fichier(moitie, quant)
     print("Modèle :", nom, flush=True)
     dit = WanTransformer3DModel.from_single_file(hf_hub_download(DEPOT, nom), config=BASE, subfolder="transformer",
                                                  quantization_config=GGUFQuantizationConfig(compute_dtype=GENRE), torch_dtype=GENRE)
@@ -50,24 +68,49 @@ def modele(moitie):
         clair.weight.data = dequantize_gguf_tensor(q.weight).float().clone()
         clair.bias.data = dequantize_gguf_tensor(q.bias).float().clone()
         setattr(dit.condition_embedder.time_embedder, n, clair)
+    for bloc in dit.blocks:
+        bloc.ffn = ParMorceaux(bloc.ffn)
     return dit.to(APPAREIL)
 
 
-def decodeur():
-    return AutoencoderKLWan.from_pretrained(BASE, subfolder="vae", torch_dtype=torch.float32).to(APPAREIL)
+def decodeur(cote=512):
+    vae = AutoencoderKLWan.from_pretrained(BASE, subfolder="vae", torch_dtype=torch.float32).to(APPAREIL)
+    # Par tuiles : l'image entière ne tient pas dans 15 Go.
+    vae.enable_tiling(tile_sample_min_height=cote, tile_sample_min_width=cote, tile_sample_stride_height=cote - 128, tile_sample_stride_width=cote - 128)
+    return vae
 
 
-def etapes(dit, z, photo, consigne, numeros):
-    for i in numeros:
-        debut = time.time()
+class Moitie:
+    def __init__(self, nom):
+        self.nom, self.quants = nom, list(QUANTS)
+        self.dit = charger_modele(nom, self.quants[0])
+
+    def calculer(self, z, photo, consigne, i):
         entree = torch.cat([z, photo], 1).to(APPAREIL, GENRE)
         temps = torch.tensor([NOTES[i] * 1000], device=APPAREIL)
-        v = dit(hidden_states=entree, timestep=temps, encoder_hidden_states=consigne.to(APPAREIL, GENRE), return_dict=False)[0]
-        z = z + (NOTES[i + 1] - NOTES[i]) * v.float().cpu()
-        if not torch.isfinite(z).all():
-            sys.exit("le calcul a donné une image vide")
-        print(f"  étape {i + 1} : {time.time() - debut:.0f} s", flush=True)
-    return z
+        return self.dit(hidden_states=entree, timestep=temps, encoder_hidden_states=consigne.to(APPAREIL, GENRE), return_dict=False)[0].float().cpu()
+
+    def etapes(self, z, photo, consigne, numeros):
+        for i in numeros:
+            debut, v = time.time(), None
+            while v is None:
+                try:
+                    v = self.calculer(z, photo, consigne, i)
+                except torch.OutOfMemoryError:
+                    if len(self.quants) == 1:
+                        raise
+                if v is None:  # hors du except, pour que la mémoire soit vraiment rendue
+                    self.quants.pop(0)
+                    print(f"Mémoire pleine, version plus légère : {self.quants[0]}", flush=True)
+                    self.dit = None
+                    liberer()
+                    self.dit = charger_modele(self.nom, self.quants[0])
+            z = z + (NOTES[i + 1] - NOTES[i]) * v
+            if not torch.isfinite(z).all():
+                sys.exit("le calcul a donné une image vide")
+            haut_go = torch.cuda.max_memory_allocated() / 2**30 if CARTE else 0
+            print(f"  étape {i + 1} : {time.time() - debut:.0f} s, {haut_go:.1f} Go au plus haut", flush=True)
+        return z
 
 
 def poser(chose, chemin):
@@ -88,18 +131,17 @@ def haut(scenes, paquet, travail, consignes):
                                       torch.Generator("cpu").manual_seed(s["graine"]))
         departs[s["id"]] = z.cpu(), c.cpu()
     del vae, chaine, im, z, c
-    gc.collect()
-    torch.cuda.empty_cache()
-    dit = modele("high")
+    liberer()
+    moitie = Moitie("high")
     for s in scenes:
         z, c = departs[s["id"]]
-        z = etapes(dit, z, c, consignes[s["id"]], (0, 1))
+        z = moitie.etapes(z, c, consignes[s["id"]], (0, 1))
         poser((z, c), travail / f"moitie-{s['id']}.pt")
         print(f"{s['id']} : mouvement posé", flush=True)
 
 
 def bas(scenes, travail, consignes):
-    dit = modele("low")
+    moitie = Moitie("low")
     finis = {}
     for s in scenes:
         f, debut = travail / f"moitie-{s['id']}.pt", time.time()
@@ -108,14 +150,11 @@ def bas(scenes, travail, consignes):
                 sys.exit("la première moitié n'est pas arrivée")
             time.sleep(3)
         z, c = torch.load(f)
-        finis[s["id"]] = etapes(dit, z, c, consignes[s["id"]], (2, 3))
+        finis[s["id"]] = moitie.etapes(z, c, consignes[s["id"]], (2, 3))
         print(f"{s['id']} : détails faits", flush=True)
-    del dit
-    gc.collect()
-    torch.cuda.empty_cache()
+    del moitie
+    liberer()
     vae = decodeur()
-    if s["hauteur"] > 640:
-        vae.enable_tiling(tile_sample_min_height=640, tile_sample_min_width=704, tile_sample_stride_height=512, tile_sample_stride_width=640)
     moyenne = torch.tensor(vae.config.latents_mean).view(1, -1, 1, 1, 1)
     ecart = torch.tensor(vae.config.latents_std).view(1, -1, 1, 1, 1)
     clips = travail / "brut"
