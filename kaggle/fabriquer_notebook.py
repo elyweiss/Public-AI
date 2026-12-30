@@ -75,7 +75,7 @@ noter("modeles")
 lancer(sys.executable, programme, "textes", PAQUET, TRAVAIL, carte=0)
 noter("consignes")
 if GRAND:  # une moitié du modèle par carte
-    calculs = [lancer(sys.executable, PAQUET / "scripts/video14_kaggle.py", m, PAQUET, TRAVAIL, carte=i % cartes, attendre=cartes == 1) for i, m in enumerate(("haut", "bas"))]
+    calculs = [lancer(sys.executable, PAQUET / "scripts/video14_kaggle.py", m, PAQUET, TRAVAIL, *(["ensemble"] if cartes > 1 else []), carte=i % cartes, attendre=cartes == 1) for i, m in enumerate(("haut", "bas"))]
 else:
     calculs = [lancer(sys.executable, programme, "videos", PAQUET, TRAVAIL, i, cartes, carte=i, attendre=False) for i in range(cartes)]
 while any(p.poll() is None for p in calculs):

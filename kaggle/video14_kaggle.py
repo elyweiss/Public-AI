@@ -2,13 +2,12 @@
 """Anime les photos avec Wan 2.2 I2V A14B, 4 étapes : plus lent que le 5B, mais gestes et détails plus justes.
 
 Le modèle est en deux moitiés, une par carte : la première pose le mouvement (2 étapes), la seconde les détails (2 étapes) puis décode.
-  video14_kaggle.py haut <paquet> <travail>
+  video14_kaggle.py haut <paquet> <travail> [ensemble]    ensemble : les deux moitiés tournent en même temps
   video14_kaggle.py bas  <paquet> <travail>    peut tourner en même temps : attend les fichiers de « haut »
 Les consignes viennent de « video_kaggle.py textes » : le lecteur de texte est le même.
 """
 import fnmatch
 import gc
-import json
 import os
 import subprocess
 import sys
@@ -31,6 +30,7 @@ DEPOT = "jayn7/WAN2.2-I2V_A14B-DISTILL-LIGHTX2V-4STEP-GGUF"
 QUANTS = os.environ.get("QUANT", "Q5_K_M Q4_K_M Q3_K_M").split()  # du plus précis au plus léger, si la mémoire manque
 GENRE = torch.float16 if CARTE else torch.float32
 NOTES = [*SIGMAS, 0.0]
+DORMANTS = 16  # blocs sur 40 gardés hors de la carte : sinon la version précise ne tient pas dans 15 Go
 
 
 def fichier(moitie, quant):
@@ -56,6 +56,22 @@ class ParMorceaux(torch.nn.Module):
         return torch.cat([self.calcul(m) for m in x.chunk(6, 1)], 1)
 
 
+def deposer(bloc):
+    """Le bloc dort en mémoire normale et ne passe sur la carte que le temps de son calcul (moins d'une seconde)."""
+    garde = [(p, p.data) for p in bloc.parameters()]
+
+    def avant(*_):
+        for p, d in garde:
+            p.data = d.to(APPAREIL)
+
+    def apres(*_):
+        for p, d in garde:
+            p.data = d
+
+    bloc.register_forward_pre_hook(avant)
+    bloc.register_forward_hook(apres)
+
+
 def charger_modele(moitie, quant):
     nom = fichier(moitie, quant)
     print("Modèle :", nom, flush=True)
@@ -70,7 +86,13 @@ def charger_modele(moitie, quant):
         setattr(dit.condition_embedder.time_embedder, n, clair)
     for bloc in dit.blocks:
         bloc.ffn = ParMorceaux(bloc.ffn)
-    return dit.to(APPAREIL)
+    blocs, sur_carte = dit.blocks, len(dit.blocks) - DORMANTS
+    dit.blocks = torch.nn.ModuleList()
+    dit.to(APPAREIL)
+    for i, bloc in enumerate(blocs):
+        bloc.to(APPAREIL) if i < sur_carte else deposer(bloc)
+    dit.blocks = blocs
+    return dit
 
 
 def decodeur(cote=512):
@@ -106,6 +128,7 @@ class Moitie:
                     liberer()
                     self.dit = charger_modele(self.nom, self.quants[0])
             z = z + (NOTES[i + 1] - NOTES[i]) * v
+            liberer()
             if not torch.isfinite(z).all():
                 sys.exit("le calcul a donné une image vide")
             haut_go = torch.cuda.max_memory_allocated() / 2**30 if CARTE else 0
@@ -138,36 +161,56 @@ def haut(scenes, paquet, travail, consignes):
         z = moitie.etapes(z, c, consignes[s["id"]], (0, 1))
         poser((z, c), travail / f"moitie-{s['id']}.pt")
         print(f"{s['id']} : mouvement posé", flush=True)
+    if "ensemble" in sys.argv:  # sinon « bas » n'a pas encore commencé
+        del moitie
+        liberer()
+        decoder(scenes, travail)
+
+
+def attendre(f):
+    debut = time.time()
+    while not f.is_file():
+        if time.time() - debut > 7200:
+            sys.exit(f"{f.name} n'est pas arrivé")
+        time.sleep(3)
 
 
 def bas(scenes, travail, consignes):
     moitie = Moitie("low")
-    finis = {}
     for s in scenes:
-        f, debut = travail / f"moitie-{s['id']}.pt", time.time()
-        while not f.is_file():
-            if time.time() - debut > 7200:
-                sys.exit("la première moitié n'est pas arrivée")
-            time.sleep(3)
+        f = travail / f"moitie-{s['id']}.pt"
+        attendre(f)
         z, c = torch.load(f)
-        finis[s["id"]] = moitie.etapes(z, c, consignes[s["id"]], (2, 3))
+        poser(moitie.etapes(z, c, consignes[s["id"]], (2, 3)), travail / f"fini-{s['id']}.pt")
         print(f"{s['id']} : détails faits", flush=True)
     del moitie
     liberer()
+    decoder(scenes, travail)
+
+
+def decoder(scenes, travail):
+    """Les deux cartes décodent : chacune prend la prochaine scène que l'autre n'a pas prise."""
     vae = decodeur()
     moyenne = torch.tensor(vae.config.latents_mean).view(1, -1, 1, 1, 1)
     ecart = torch.tensor(vae.config.latents_std).view(1, -1, 1, 1, 1)
     clips = travail / "brut"
     clips.mkdir(exist_ok=True)
     for s in scenes:
-        debut = time.time()
-        im = vae.decode((finis[s["id"]] * ecart + moyenne).to(APPAREIL)).sample[0].permute(1, 2, 3, 0).float().cpu().numpy()
+        try:
+            (travail / f"prise-{s['id']}").mkdir()
+        except FileExistsError:
+            continue
+        attendre(travail / f"fini-{s['id']}.pt")
+        z, debut = torch.load(travail / f"fini-{s['id']}.pt"), time.time()
+        im = vae.decode((z * ecart + moyenne).to(APPAREIL)).sample[0].permute(1, 2, 3, 0).float().cpu().numpy()
         video = ((im + 1) * 127.5).round().clip(0, 255).astype(np.uint8)
         if s.get("inverser"):
             video = video[::-1]
+        fini, essai = clips / f"{s['id']}.mp4", travail / f"partiel-{s['id']}.mp4"
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{s['largeur']}x{s['hauteur']}",
-                        "-r", str(s["images_par_seconde"]), "-i", "-", "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p",
-                        str(clips / f"{s['id']}.mp4")], input=np.ascontiguousarray(video).tobytes(), check=True)
+                        "-r", str(s["images_par_seconde"]), "-i", "-", "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", str(essai)],
+                       input=np.ascontiguousarray(video).tobytes(), check=True)
+        essai.rename(fini)
         print(f"{s['id']} : terminée, décodée en {time.time() - debut:.0f} s", flush=True)
 
 
@@ -175,6 +218,9 @@ if __name__ == "__main__":
     etape, paquet, travail = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
     travail.mkdir(parents=True, exist_ok=True)
     scenes = [s for s in charger(paquet) if not (travail / "brut" / f"{s['id']}.mp4").is_file()]
+    if etape == "haut":
+        for d in travail.glob("prise-*"):  # restes d'un calcul interrompu
+            d.rmdir()
     consignes = torch.load(travail / "consignes.pt")["consignes"]
     with torch.no_grad():
         if not scenes:

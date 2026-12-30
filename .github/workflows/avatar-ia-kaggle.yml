@@ -47,6 +47,7 @@ env:
 
   REFAIRE: ${{ inputs.refaire }}
   MODELE: ${{ inputs.modele || '5B' }}
+  DOSSIER: scenes
   CLIPS: ${{ inputs.clips && 'clips' || '' }}
 
 jobs:
@@ -101,14 +102,21 @@ jobs:
           password: ${{ secrets.MEGA_PASSWORD }}
       - name: Préparer le paquet
         run: |
+          if [ "$MODELE" != 5B ]; then echo "DOSSIER=scenes-$MODELE" >> "$GITHUB_ENV"; DOSSIER="scenes-$MODELE"; fi
           python kaggle/preparer_paquet.py prive "$PROJET" "$SCENES" paquet "$MODELE" $CLIPS
           rclone copyto "mega:$(jq -r .qwen.extrait paquet/voix.json)" paquet/ma-voix.wav
           # Les scènes à garder partent déjà faites : le notebook ne les recalcule pas.
           if [ -n "$REFAIRE" ]; then
             [[ "$REFAIRE" =~ ^[a-z0-9\ -]+$ ]] || { echo "::error::noms de scènes à refaire invalides"; exit 1; }
             for s in $REFAIRE; do [[ " $SCENES " == *" $s "* ]] || { echo "::error::scène à refaire inconnue"; exit 1; }; done
+            # Une scène gardée vient du même modèle : dossier des scènes, sinon dernier essai.
+            garder() {
+              local d="mega:videos/avatar-ia-kaggle/$PROJET" f="$DOSSIER/$1.mp4"
+              if [ -z "$(rclone lsf "$d/$f" 2>/dev/null)" ]; then f="essais/$(rclone lsf "$d/essais" -R --include "$MODELE-*/$1.mp4" | sort | tail -1)"; fi
+              rclone copyto "$d/$f" "paquet/$1.mp4"
+            }
             while read -r scene id; do
-              [[ " $REFAIRE " == *" $scene "* ]] || rclone copyto "mega:videos/avatar-ia-kaggle/$PROJET/scenes/$id.mp4" "paquet/$id.mp4"
+              [[ " $REFAIRE " == *" $scene "* ]] || garder "$id"
             done < <(jq -r '.scenes[] | "\(.source) \(.id)"' paquet/projet.json)
             echo "Scènes gardées : $(find paquet -name '*.mp4' | wc -l)"
           fi
@@ -178,9 +186,9 @@ jobs:
           final=$(find resultat -name final.mp4 | head -1)
           [ "$ETAT" = complete ] && [ -n "$final" ] || { echo "::error::pas de vidéo, état Kaggle : $ETAT"; exit 1; }
           cible="mega:videos/avatar-ia-kaggle/$PROJET"
-          rclone copyto "$final" "$cible/final/${PROJET}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          rclone copyto "$final" "$cible/final/${PROJET}_${MODELE}_$(date -u +%Y%m%d-%H%M%S).mp4"
           # Une scène remplacée est mise de côté, jamais effacée.
           brut=$(dirname "$(find resultat -path '*brut*' -name '*.mp4' | head -1)")
-          rclone copy "$brut" "$cible/scenes" --include '*.mp4' --size-only --backup-dir "$cible/scenes-remplacees/$(date -u +%Y%m%d-%H%M%S)"
+          rclone copy "$brut" "$cible/$DOSSIER" --include '*.mp4' --size-only --backup-dir "$cible/scenes-remplacees/$MODELE-$(date -u +%Y%m%d-%H%M%S)"
           t=$(find resultat -name temps.json | head -1); [ -z "$t" ] || jq -c . "$t"
           echo "Calcul Kaggle, attente comprise : ${{ steps.calcul.outputs.attente_s }} s"

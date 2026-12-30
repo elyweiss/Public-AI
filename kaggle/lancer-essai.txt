@@ -1,4 +1,3 @@
-SCENES=essai14-colle-sacoche essai14-reprend-gourde
+SCENES=gourde14-arrivee gourde14-entree-salle gourde14-colle-sacoche gourde14-exercice-dos gourde14-reprend-gourde gourde14-boit gourde14-range-gourde
+REFAIRE=gourde14-arrivee gourde14-entree-salle gourde14-exercice-dos gourde14-reprend-gourde gourde14-boit gourde14-range-gourde
 MODELE=14B
-CLIPS=clips
-# essai 2 : mémoire
