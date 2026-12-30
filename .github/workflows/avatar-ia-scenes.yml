@@ -83,7 +83,7 @@ jobs:
             [[ "$vus" != *" $n "* ]] || { echo "::error::ordre $n en double"; exit 1; }
             vus="$vus$n "
             [ -f "prive/avatar-ia/$(jq -r .photo "$f")" ] || { echo "::error::photo introuvable pour $s"; exit 1; }
-            reglages=$(jq -c '{ips: (.images_par_seconde | tostring), stabiliser: (.stabiliser != false)}' "$f")
+            reglages=$(jq -c '{ips: (.images_par_seconde | tostring), stabiliser: (.stabiliser != false), chaine: (.chaine // ""), inverser: (.inverser == true)}' "$f")
             liste=$(jq -c --argjson r "$reglages" --arg s "$s" --arg n "$n" '. + [{scene:$s, num:$n} + $r]' <<<"$liste")
           done
           echo "liste=$liste" >> "$GITHUB_OUTPUT"
@@ -215,6 +215,7 @@ jobs:
         env:
           IPS: ${{ matrix.item.ips }}
           STABILISER: ${{ matrix.item.stabiliser }}
+          INVERSER: ${{ matrix.item.inverser }}
         run: |
           python avatar-ia/decoder_complet.py sortie/latent.npy "$IPS" sortie/brut.mkv "sortie/$SCENE-apercu.mp4"
           # La correction de lumière est faite pour le studio beige : "stabiliser": false la désactive.
@@ -222,6 +223,11 @@ jobs:
             ffmpeg -v error -y -i sortie/brut.mkv -c:v libx264 -crf 16 -preset slow -pix_fmt yuv420p "sortie/$SCENE.mp4"
           else
             python -W ignore avatar-ia/stabiliser.py sortie/brut.mkv "sortie/$SCENE.mp4"
+          fi
+          # "inverser": true : le geste est joué à l'envers (sortir un objet devient le ranger).
+          if [ "$INVERSER" = true ]; then
+            ffmpeg -v error -y -i "sortie/$SCENE.mp4" -vf reverse -an -c:v libx264 -crf 14 -preset slow -pix_fmt yuv420p sortie/envers.mp4
+            mv sortie/envers.mp4 "sortie/$SCENE.mp4"
           fi
       # Lancement d'essai depuis une autre branche : copie privée, pour contrôler le résultat.
       - name: Garder une copie de contrôle dans le dépôt privé
@@ -245,6 +251,7 @@ jobs:
           if-no-files-found: error
       - name: Déposer le clip sur MEGA
         env:
+          CHAINE: ${{ matrix.item.chaine }}
           MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
           MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
         run: |
@@ -253,3 +260,7 @@ jobs:
           echo "::add-mask::$RCLONE_CONFIG_MEGA_PASS"
           export RCLONE_CONFIG_MEGA_PASS RCLONE_CONFIG_MEGA_TYPE=mega RCLONE_CONFIG_MEGA_USER="$MEGA_EMAIL"
           rclone copyto "sortie/$SCENE.mp4" "mega:videos/avatar-ia/$PROJET/scene-$NUM.mp4" --retries 6 --retries-sleep 20s
+          # Champ "chaine" : le clip va aussi au montage de Supervisor (stages 3 et 4), sous ce nom.
+          if [[ "$CHAINE" =~ ^[0-9]{3}-[a-z0-9-]+$ ]]; then
+            rclone copyto "sortie/$SCENE.mp4" "mega:$PROJET/stage2_raw/$CHAINE.mp4" --retries 6 --retries-sleep 20s
+          fi

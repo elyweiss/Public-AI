@@ -19,7 +19,7 @@ on:
         required: true
         type: string
       scene_id:
-        description: "all, ou scenes separees par des espaces (ex: 001 003)"
+        description: "all, voix (la voix seule), ou scenes separees par des espaces (ex: 001 003)"
         required: true
         default: "all"
         type: string
@@ -53,6 +53,7 @@ jobs:
           SCENE_ID: ${{ inputs.scene_id }}
         run: |
           [[ "$PROJECT_NAME" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::nom de projet invalide"; exit 1; }
+          if [ "$SCENE_ID" = voix ]; then echo "scenes=[]" >> "$GITHUB_OUTPUT"; exit 0; fi
           scenes=$(find "private/scenes/$PROJECT_NAME" -name '*.json' -printf '%f\n' | sort | sed 's/\.json$//' | jq -Rnc --arg v "$SCENE_ID" \
             '($v | split(" ")) as $v | [inputs | select($v == ["all"] or ([., .[:3], .[4:]] - $v | length) < 3)]')
           [ "$scenes" != "[]" ] || { echo "::error::aucune scene : lancer d'abord le stage 0"; exit 1; }
@@ -72,6 +73,7 @@ jobs:
           exit "$manque"
 
   moteur:
+    if: inputs.scene_id != 'voix'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -144,10 +146,22 @@ jobs:
             --reference extrait.wav --sortie voix --duree-min 0
       - name: Deposer la voix sur MEGA
         run: rclone copy voix "mega:$PROJECT_NAME/stage2_raw/voix"
+      - name: Copie de controle (branches d'essai)
+        if: github.ref_name != 'main'
+        env:
+          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
+        run: |
+          ffmpeg -v error -y -i voix/complet.wav -c:a libmp3lame -b:a 128k voix.mp3
+          jq -n --rawfile c <(base64 -w0 voix.mp3) --arg b "$GITHUB_REF_NAME" \
+            '{message:"Essai voix",branch:$b,content:$c}' > envoi.json
+          gh api -X PUT "repos/$PRIVATE_REPO/contents/essais/$PROJECT_NAME/$GITHUB_RUN_ID-voix.mp3" --input envoi.json --silent
+          jq -n --rawfile c <(base64 -w0 voix/durees.json) --arg b "$GITHUB_REF_NAME" '{message:"Essai voix",branch:$b,content:$c}' > envoi.json
+          gh api -X PUT "repos/$PRIVATE_REPO/contents/essais/$PROJECT_NAME/$GITHUB_RUN_ID-durees.json" --input envoi.json --silent
 
   video:
     name: Video ${{ matrix.scene }}
     needs: [plan, moteur]
+    if: inputs.scene_id != 'voix'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -222,6 +236,7 @@ jobs:
 
   pret:
     needs: [voix, video]
+    if: ${{ !cancelled() && needs.voix.result == 'success' && (needs.video.result == 'success' || inputs.scene_id == 'voix') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

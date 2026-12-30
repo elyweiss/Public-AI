@@ -1,0 +1,186 @@
+name: Avatar IA Kaggle
+
+# Même travail que « Avatar IA scènes », voix et montage compris, mais calculé sur les cartes graphiques de Kaggle.
+# GitHub prépare le paquet, lance le notebook privé, attend, puis dépose la vidéo sur MEGA.
+# Secret en plus : KAGGLE_API_TOKEN. Les journaux sont publics : ni texte, ni nom de compte.
+
+on:
+  workflow_dispatch:
+    inputs:
+      projet:
+        description: "Nom du projet (minuscules, chiffres, tirets)"
+        required: true
+        default: "seance-gourde"
+      scenes:
+        description: "Scènes, séparées par des espaces"
+        required: true
+        default: "gourde-arrivee gourde-entree-salle gourde-colle-sacoche gourde-exercice-dos gourde-reprend-gourde gourde-boit gourde-range-gourde"
+      refaire:
+        description: "Vide : tout calculer. Sinon, les seules scènes à recalculer ; les autres viennent de MEGA"
+        required: false
+        default: ""
+      modele:
+        description: "5B : rapide. 14B : plus lent, gestes et détails plus justes"
+        type: choice
+        options: ["5B", "14B"]
+        default: "5B"
+      clips:
+        description: "Seulement les scènes demandées, sans voix ni montage"
+        type: boolean
+        default: false
+  # Le temps du test, avant que le workflow soit dans main.
+  push:
+    branches: ["claude/project-thread-jlar8o"]
+    paths: ["kaggle/lancer-essai.txt"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avatar-ia-kaggle
+  cancel-in-progress: false
+
+env:
+  DEPOT_PRIVE: ${{ github.repository_owner }}/Private-AI
+  PROJET: ${{ inputs.projet || 'seance-gourde' }}
+  SCENES: ${{ inputs.scenes || 'gourde-arrivee gourde-entree-salle gourde-colle-sacoche gourde-exercice-dos gourde-reprend-gourde gourde-boit gourde-range-gourde' }}
+
+  REFAIRE: ${{ inputs.refaire }}
+  MODELE: ${{ inputs.modele || '5B' }}
+  CLIPS: ${{ inputs.clips && 'clips' || '' }}
+
+jobs:
+  kaggle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN || secrets.KAGGEL_API_TOKEN }}
+    steps:
+      - name: Vérifier les réglages
+        run: |
+          [[ "$PROJET" =~ ^[a-z0-9-]{2,30}$ ]] || { echo "::error::nom de projet invalide"; exit 1; }
+          [[ "$SCENES" =~ ^[a-z0-9\ -]+$ ]] || { echo "::error::noms de scènes invalides"; exit 1; }
+          [ -n "$KAGGLE_API_TOKEN" ] || { echo "::error::secret KAGGLE_API_TOKEN absent de ce dépôt"; exit 1; }
+      - uses: actions/checkout@v6
+      - name: Scènes du test
+        if: github.event_name == 'push'
+        run: |
+          sed -nE 's/^(SCENES|REFAIRE|MODELE|CLIPS)=([A-Za-z0-9 -]*)$/\1=\2/p' kaggle/lancer-essai.txt >> "$GITHUB_ENV"
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.DEPOT_PRIVE }}
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.AI_WORKFLOW_TOKEN }}
+          path: prive
+          persist-credentials: false
+          sparse-checkout: |
+            /avatar-ia/scenes/
+            /avatar-ia/photos/
+            /briefs/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Connexion à Kaggle
+        run: |
+          pip install --quiet kaggle
+          compte=$(python - <<'P' 2>/dev/null
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          api = KaggleApi(); api.authenticate()
+          print("COMPTE=" + (api.config_values.get("username") or ""))
+          P
+          ) || true
+          compte=$(sed -n 's/^COMPTE=//p' <<<"$compte")
+          [ -n "$compte" ] || { echo "::error::Kaggle refuse le jeton, ou ne donne pas le nom du compte"; exit 1; }
+          echo "::add-mask::$compte"
+          echo "COMPTE=$compte" >> "$GITHUB_ENV"
+      - name: Connexion MEGA
+        uses: ./.github/actions/mega
+        with:
+          email: ${{ secrets.MEGA_EMAIL }}
+          password: ${{ secrets.MEGA_PASSWORD }}
+      - name: Préparer le paquet
+        run: |
+          python kaggle/preparer_paquet.py prive "$PROJET" "$SCENES" paquet "$MODELE" $CLIPS
+          rclone copyto "mega:$(jq -r .qwen.extrait paquet/voix.json)" paquet/ma-voix.wav
+          # Les scènes à garder partent déjà faites : le notebook ne les recalcule pas.
+          if [ -n "$REFAIRE" ]; then
+            [[ "$REFAIRE" =~ ^[a-z0-9\ -]+$ ]] || { echo "::error::noms de scènes à refaire invalides"; exit 1; }
+            for s in $REFAIRE; do [[ " $SCENES " == *" $s "* ]] || { echo "::error::scène à refaire inconnue"; exit 1; }; done
+            while read -r scene id; do
+              [[ " $REFAIRE " == *" $scene "* ]] || rclone copyto "mega:videos/avatar-ia-kaggle/$PROJET/scenes/$id.mp4" "paquet/$id.mp4"
+            done < <(jq -r '.scenes[] | "\(.source) \(.id)"' paquet/projet.json)
+            echo "Scènes gardées : $(find paquet -name '*.mp4' | wc -l)"
+          fi
+          jq --arg e "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" '.envoi=$e' paquet/projet.json > p.json && mv p.json paquet/projet.json
+          nom="avatar-ia-$PROJET"
+          jq -n --arg t "$nom" --arg i "$COMPTE/$nom" '{title:$t,id:$i,licenses:[{name:"other"}]}' > paquet/dataset-metadata.json
+          mkdir -p carnet && python kaggle/fabriquer_notebook.py carnet/carnet.ipynb "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          jq -n --arg t "$nom-video" --arg i "$COMPTE/$nom-video" --arg d "$COMPTE/$nom" \
+            '{id:$i,title:$t,code_file:"carnet.ipynb",language:"python",kernel_type:"notebook",is_private:"true",enable_gpu:"true",
+              enable_internet:"true",machine_shape:"NvidiaTeslaT4",dataset_sources:[$d],competition_sources:[],kernel_sources:[],model_sources:[]}' > carnet/kernel-metadata.json
+      - name: Envoyer le paquet (dataset privé)
+        run: |
+          nom="$COMPTE/avatar-ia-$PROJET"
+          if kaggle datasets status "$nom" >/dev/null 2>&1; then
+            kaggle datasets version -p paquet -m "Mise à jour" -q -d
+          else
+            kaggle datasets create -p paquet -q
+          fi
+          for i in $(seq 40); do
+            sleep 15
+            etat=$(kaggle datasets status "$nom" 2>/dev/null || true)
+            [[ "${etat,,}" == *ready* ]] && { echo "Paquet reçu par Kaggle"; exit 0; }
+          done
+          echo "::error::Kaggle n'a pas fini de préparer le paquet : ${etat:-pas de réponse}"; exit 1
+      - name: Lancer le notebook et attendre
+        id: calcul
+        run: |
+          nom="$COMPTE/avatar-ia-$PROJET-video"
+          debut=$(date +%s)
+          kaggle kernels push -p carnet | tee envoi.txt
+          ! grep -qiE "error|not valid" envoi.txt || { echo "::error::Kaggle a refusé le notebook"; exit 1; }
+          avant=""
+          while [ $(( $(date +%s) - debut )) -lt 19000 ]; do
+            sleep 30
+            etat=$(kaggle kernels status "$nom" 2>/dev/null | grep -oiE "queued|running|complete|error|cancel[a-z_]*" | head -1 | tr '[:upper:]' '[:lower:]' || true)
+            t=$(( $(date +%s) - debut ))
+            [ "$etat" = "$avant" ] || { echo "$t s : ${etat:-pas de réponse}"; avant=$etat; }
+            case "$etat" in complete|error|cancel*) break ;; esac
+          done
+          echo "attente_s=$t" >> "$GITHUB_OUTPUT"
+          echo "etat=$etat" >> "$GITHUB_OUTPUT"
+          mkdir -p resultat
+          kaggle kernels output "$nom" -p resultat -q --file-pattern '(final\.mp4|temps\.json|brut/[^/]*\.mp4)$' >/dev/null 2>&1 || true
+          # En cas d'échec : tout reprendre, journal compris, pour comprendre l'erreur.
+          [ "$etat" = complete ] || kaggle kernels output "$nom" -p resultat -q >/dev/null 2>&1 || true
+          find resultat -type f | sed 's/.*\///' | grep -v '\.log$' || true
+      - name: Copie de contrôle dans le dépôt privé
+        if: ${{ !cancelled() && steps.calcul.outputs.etat != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.AI_WORKFLOW_TOKEN }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = main ] && [ "${{ steps.calcul.outputs.etat }}" = complete ]; then exit 0; fi
+          for f in $(find resultat -type f \( -name '*.log' -o -name temps.json -o -name final.mp4 $([ -z "$CLIPS" ] || echo '-o -name 0*.mp4') \)); do
+            jq -n --rawfile c <(base64 -w0 "$f") --arg b "$GITHUB_REF_NAME" '{message:"Essai Kaggle",branch:$b,content:$c}' > envoi.json
+            gh api -X PUT "repos/$DEPOT_PRIVE/contents/essais/$PROJET-kaggle/$GITHUB_RUN_ID-$(basename "$f" | sed "s/$COMPTE//g")" --input envoi.json --silent
+          done
+      - name: Déposer sur MEGA
+        env:
+          ETAT: ${{ steps.calcul.outputs.etat }}
+        run: |
+          if [ -n "$CLIPS" ]; then
+            [ "$ETAT" = complete ] || { echo "::error::pas de clips, état Kaggle : $ETAT"; exit 1; }
+            brut=$(dirname "$(find resultat -path '*brut*' -name '*.mp4' | head -1)")
+            rclone copy "$brut" "mega:videos/avatar-ia-kaggle/$PROJET/essais/$MODELE-$GITHUB_RUN_ID" --include '*.mp4'
+            exit 0
+          fi
+          final=$(find resultat -name final.mp4 | head -1)
+          [ "$ETAT" = complete ] && [ -n "$final" ] || { echo "::error::pas de vidéo, état Kaggle : $ETAT"; exit 1; }
+          cible="mega:videos/avatar-ia-kaggle/$PROJET"
+          rclone copyto "$final" "$cible/final/${PROJET}_$(date -u +%Y%m%d-%H%M%S).mp4"
+          # Une scène remplacée est mise de côté, jamais effacée.
+          brut=$(dirname "$(find resultat -path '*brut*' -name '*.mp4' | head -1)")
+          rclone copy "$brut" "$cible/scenes" --include '*.mp4' --size-only --backup-dir "$cible/scenes-remplacees/$(date -u +%Y%m%d-%H%M%S)"
+          t=$(find resultat -name temps.json | head -1); [ -z "$t" ] || jq -c . "$t"
+          echo "Calcul Kaggle, attente comprise : ${{ steps.calcul.outputs.attente_s }} s"

@@ -1,0 +1,4 @@
+SCENES=essai14-colle-sacoche essai14-reprend-gourde
+MODELE=14B
+CLIPS=clips
+# essai 2 : mémoire
