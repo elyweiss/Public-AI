@@ -13,7 +13,7 @@ Photos → **Wan 2.2** (animation) → **Qwen3-TTS** (ta voix) → vidéo finale
 1. *Settings → Accelerator* : **GPU T4 x2**, et *Internet* : **On** (Kaggle demande un numéro de téléphone vérifié).
 2. *Add Input → Upload* : un dataset **privé** avec `paquet-seance-gourde.zip` et ton extrait `ma-voix.wav` (sur MEGA, dossier `voix`).
 3. *Run All*. Pour fermer la page pendant le calcul : *Save Version → Save & Run All*."""),
-    (C, """import json, os, subprocess, sys
+    (C, """import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 import torch
 
@@ -23,8 +23,12 @@ print("Cartes :", [torch.cuda.get_device_name(i) for i in range(cartes)])
 
 entrees = Path("/kaggle/input")
 projets = sorted(entrees.rglob("projet.json"))
-assert projets, "Paquet introuvable : ajoute paquet-seance-gourde.zip avec Add Input"
-PAQUET = projets[0].parent
+assert projets, "Paquet introuvable : ajoute le paquet avec Add Input"
+# Kaggle range les fichiers à sa façon : le paquet est remis en ordre ici.
+PAQUET = Path("/tmp/paquet")
+for motif, dossier in (("*.json", "."), ("*.jpg", "images"), ("*.py", "scripts")):
+    (PAQUET / dossier).mkdir(parents=True, exist_ok=True)
+    for f in entrees.rglob(motif): shutil.copy(f, PAQUET / dossier / f.name)
 voix = [p for p in sorted(entrees.rglob("*")) if p.suffix.lower() in {".wav", ".mp3", ".m4a", ".ogg", ".flac"}]
 assert len(voix) == 1, f"Il faut un seul fichier audio, ma-voix.wav. Trouvés : {[p.name for p in voix]}"
 TRAVAIL = Path("/kaggle/working/travail"); (TRAVAIL / "brut/voix").mkdir(parents=True, exist_ok=True)
@@ -37,29 +41,43 @@ def lancer(*commande, carte=None, attendre=True):
     if attendre and p.wait(): raise SystemExit("Arrêt : lis l'erreur juste au-dessus")
     return p
 
-print("Paquet :", PAQUET, "| voix :", voix[0].name)"""),
+DEBUT, temps = time.time(), {}
+def noter(nom):
+    temps[nom] = round(time.time() - DEBUT - sum(temps.values()))
+    print(nom, ":", temps[nom], "s")
+
+print(len(list((PAQUET / "images").iterdir())), "images | voix :", voix[0].name)"""),
     (C, """!apt-get update -qq && apt-get install -y -qq sox libsox-fmt-all ffmpeg > /dev/null
 !pip install -q qwen-tts diffusers==0.35.2 gguf ftfy
-!pip list 2>/dev/null | grep -iE "^(torch|transformers|diffusers|gguf|qwen)\""""),
+!pip list 2>/dev/null | grep -iE "^(torch|transformers|diffusers|gguf|qwen)"
+noter("installation")"""),
     (T, "## 1. La voix (Qwen3-TTS)\nLes textes viennent de `voix.json`, mot pour mot."),
     (C, """lancer("ffmpeg", "-v", "error", "-y", "-i", voix[0], "-ar", "24000", "-ac", "1", "/tmp/extrait.wav")
 lancer(sys.executable, PAQUET / "scripts/generate_audio_qwen.py", "--script", PAQUET / "voix.json", "--reference", "/tmp/extrait.wav",
        "--sortie", TRAVAIL / "brut/voix", "--duree-min", "0", carte=0)
 from IPython.display import Audio, Video, display
-display(Audio(str(TRAVAIL / "brut/voix/complet.wav")))"""),
+display(Audio(str(TRAVAIL / "brut/voix/complet.wav")))
+noter("voix")"""),
     (T, "## 2. Les vidéos (Wan 2.2)\nLes scènes sont partagées entre les cartes, comme la matrix de GitHub. Une scène déjà faite n'est pas recalculée."),
     (C, """from huggingface_hub import hf_hub_download
 hf_hub_download("hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF", "Wan2_2-TI2V-5B-Turbo-Q8_0.gguf")
 hf_hub_download("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "vae/diffusion_pytorch_model.safetensors")
 programme = PAQUET / "scripts/video_kaggle.py"
+noter("modeles")
 lancer(sys.executable, programme, "textes", PAQUET, TRAVAIL, carte=0)
+noter("consignes")
 calculs = [lancer(sys.executable, programme, "videos", PAQUET, TRAVAIL, i, cartes, carte=i, attendre=False) for i in range(cartes)]
 codes = [p.wait() for p in calculs]
-assert not any(codes), "Une scène a échoué : relance cette cellule, les scènes finies sont gardées" """),
+assert not any(codes), "Une scène a échoué : relance cette cellule, les scènes finies sont gardées"
+noter("videos")"""),
     (T, "## 3. Le montage"),
     (C, """lancer(sys.executable, PAQUET / "scripts/preparer_montage.py", "--brief", PAQUET / "voix.json", "--brut", TRAVAIL / "brut", "--sortie", TRAVAIL / "pret")
 FINAL = Path("/kaggle/working/final.mp4")
 lancer(sys.executable, PAQUET / "scripts/montage_kaggle.py", TRAVAIL / "pret", FINAL)
+noter("montage")
+temps["scenes"] = {f.stem[6:]: json.loads(f.read_text()) for f in sorted(TRAVAIL.glob("temps-*.json"))}
+temps["cartes"] = cartes
+Path("/kaggle/working/temps.json").write_text(json.dumps(temps, indent=2))
 display(Video(str(FINAL), embed=True, width=360))
 print("À télécharger dans Output : final.mp4, et chaque scène dans travail/brut")"""),
 ]

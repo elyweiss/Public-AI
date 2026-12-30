@@ -134,7 +134,8 @@ def videos(paquet, travail, n, total):
                        generator=torch.Generator("cpu").manual_seed(s["graine"]), output_type="latent").frames
         if not torch.isfinite(z).all():
             sys.exit(f"{s['id']} : le calcul a donné une image vide")
-        print(f"{s['id']} : mouvement en {time.time() - debut:.0f} s", flush=True)
+        mouvement = time.time() - debut
+        print(f"{s['id']} : mouvement en {mouvement:.0f} s", flush=True)
         gc.collect()
         torch.cuda.empty_cache()
         video = decoder(vae, z)
@@ -145,6 +146,7 @@ def videos(paquet, travail, n, total):
                         "-r", str(s["images_par_seconde"]), "-i", "-", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", str(essai)],
                        input=np.ascontiguousarray(video).tobytes(), check=True)
         essai.rename(fini)
+        (travail / f"temps-{s['id']}.json").write_text(json.dumps({"mouvement_s": round(mouvement), "total_s": round(time.time() - debut)}))
         print(f"{s['id']} : terminée, {len(video)} images en {time.time() - debut:.0f} s", flush=True)
 
 
