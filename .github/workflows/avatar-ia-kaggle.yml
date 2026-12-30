@@ -37,13 +37,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
-      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN || secrets.KAGGEL_API_TOKEN }}
     steps:
-      # Oui ou non seulement, jamais la valeur : dit où le jeton a été rangé.
-      - name: Où est le jeton
-        env:
-          PRESENTS: "secret KAGGLE_API_TOKEN : ${{ secrets.KAGGLE_API_TOKEN != '' }} | secret API_TOKEN : ${{ secrets.API_TOKEN != '' }} | secret KAGGLE_TOKEN : ${{ secrets.KAGGLE_TOKEN != '' }} | secret KAGGLE_API : ${{ secrets.KAGGLE_API != '' }} | secret KAGGLE_KEY : ${{ secrets.KAGGLE_KEY != '' }} | secret KAGGLE : ${{ secrets.KAGGLE != '' }} | secret KAGGLE_API_KEY : ${{ secrets.KAGGLE_API_KEY != '' }} | secret KAGGEL_API_TOKEN : ${{ secrets.KAGGEL_API_TOKEN != '' }} | variable KAGGLE_API_TOKEN : ${{ vars.KAGGLE_API_TOKEN != '' }} | variable API_TOKEN : ${{ vars.API_TOKEN != '' }}"
-        run: echo "$PRESENTS"
       - name: Vérifier les réglages
         run: |
           [[ "$PROJET" =~ ^[a-z0-9-]{2,30}$ ]] || { echo "::error::nom de projet invalide"; exit 1; }
