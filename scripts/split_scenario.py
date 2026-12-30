@@ -20,8 +20,8 @@ from langdetect import detect, DetectorFactory
 
 DetectorFactory.seed = 0
 
-# Langues de la voix. L'arabe ne fait pas partie des langues officielles de Qwen3-TTS : "Auto" le laisse essayer.
-LANGUES_VOIX = {"ar": "Auto", "fr": "French", "en": "English"}
+# Langues de la voix : Qwen3-TTS pour le francais et l'anglais, Chatterbox pour l'arabe.
+LANGUES_VOIX = {"ar": "Arabic", "fr": "French", "en": "English"}
 # Wan 2.2 exige des multiples de 32, et 4 x n + 1 images.
 TAILLES = {"9:16": (704, 1280), "16:9": (1280, 704)}
 IMAGES = 73
