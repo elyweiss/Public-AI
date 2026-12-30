@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from diffusers import AutoencoderKLWan, GGUFQuantizationConfig, WanImageToVideoPipeline, WanTransformer3DModel
+from diffusers.quantizers.gguf.utils import dequantize_gguf_tensor
 from huggingface_hub import HfApi, hf_hub_download
 from PIL import Image, ImageOps
 
@@ -34,14 +35,22 @@ def fichier(moitie):
     noms = [f for f in HfApi().list_repo_files(DEPOT) if fnmatch.fnmatch(f.lower(), f"*{moitie}*{QUANT.lower()}*.gguf")]
     if not noms:
         sys.exit(f"modèle {moitie} {QUANT} introuvable")
-    return sorted(noms, key=lambda f: ("1030" in f, f))[-1]  # la version la plus récente
+    return sorted(noms, key=lambda f: ("720p" in f, "1030" in f, f))[-1]  # la version la plus récente, faite pour le 720p
 
 
 def modele(moitie):
     nom = fichier(moitie)
     print("Modèle :", nom, flush=True)
-    return WanTransformer3DModel.from_single_file(hf_hub_download(DEPOT, nom), config=BASE, subfolder="transformer",
-                                                  quantization_config=GGUFQuantizationConfig(compute_dtype=GENRE), torch_dtype=GENRE).to(APPAREIL)
+    dit = WanTransformer3DModel.from_single_file(hf_hub_download(DEPOT, nom), config=BASE, subfolder="transformer",
+                                                 quantization_config=GGUFQuantizationConfig(compute_dtype=GENRE), torch_dtype=GENRE)
+    # L'horloge est compressée dans ce fichier, et diffusers lit alors mal son format : elle est remise en clair.
+    for n in ("linear_1", "linear_2"):
+        q = getattr(dit.condition_embedder.time_embedder, n)
+        clair = torch.nn.Linear(q.in_features, q.out_features)
+        clair.weight.data = dequantize_gguf_tensor(q.weight).float().clone()
+        clair.bias.data = dequantize_gguf_tensor(q.bias).float().clone()
+        setattr(dit.condition_embedder.time_embedder, n, clair)
+    return dit.to(APPAREIL)
 
 
 def decodeur():
