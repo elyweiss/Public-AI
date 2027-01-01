@@ -178,8 +178,8 @@ def publications(chaine, organisation):
 
 
 def bilan(posts):
-    """Affiche l'état des publications des dernières 24 heures : un refus de TikTok se voit dans le journal."""
-    hier = datetime.now(timezone.utc) - timedelta(days=1)
+    """Affiche l'état des publications des deux derniers jours : un refus de TikTok se voit dans le journal."""
+    hier = datetime.now(timezone.utc) - timedelta(days=2)
     for quand, post in posts:
         if quand < hier:
             continue
